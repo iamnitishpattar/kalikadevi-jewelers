@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block content %}
+<section id="hero" style="min-height: 24em; padding-bottom: 6em;">
+    <div aria-hidden="true" id="dark"></div>
+    <div class="container hero-content">
+        <div class="heroText">
+            <h1 id="home-h">{{ t.track_title }}</h1>
+            <h2>{{ t.track_desc }}</h2>
+        </div>
+    </div>
+    <div aria-hidden="true" class="white-clip"></div>
+    <div aria-hidden="true" class="red-clip"></div>
+</section>
+
+<section class="standard" style="padding-top: 2em;">
+    <div class="container">
+        <div class="panel-box">
+            <form id="track-form" class="search-row" style="justify-content: flex-start;">
+                <input type="text" id="track-query" placeholder="{{ t.track_placeholder }}" required style="flex:1; min-width: 15em;">
+                <button type="submit" class="button-solid">{{ t.track_btn }}</button>
+            </form>
+            <div id="track-results" style="margin-top: 1.5em;"></div>
+        </div>
+    </div>
+</section>
+{% endblock %}

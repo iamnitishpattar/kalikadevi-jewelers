@@ -1,0 +1,395 @@
+{% extends "base.html" %}
+{% block content %}
+
+<!-- HERO -->
+<section id="hero">
+    <div aria-hidden="true" id="dark"></div>
+    <div class="container hero-content">
+        <div class="heroText">
+            <h1 id="home-h">{{ t.hero_title }}</h1>
+            <h2>{{ t.hero_subtitle }}</h2>
+            <div class="hero-actions">
+                <a class="button-solid" href="#order-catalog">{{ t.hero_cta }}</a>
+                <a class="button-transparent" href="#custom-repair">{{ t.hero_cta2 }}</a>
+            </div>
+        </div>
+    </div>
+    <div aria-hidden="true" class="white-clip"></div>
+    <div aria-hidden="true" class="red-clip"></div>
+</section>
+
+<!-- 4 STAGGERED OVERLAPPING CARDS -->
+<section id="cards">
+    <div class="container">
+        <div class="card">
+            <img aria-hidden="true" src="/static/images/gem.svg" alt="" width="76" height="76">
+            <h2>{{ t.card1_title }}</h2>
+            <p>{{ t.card1_desc }}</p>
+        </div>
+        <div class="card">
+            <img aria-hidden="true" src="/static/images/gem.svg" alt="" width="76" height="76">
+            <h2>{{ t.card2_title }}</h2>
+            <p>{{ t.card2_desc }}</p>
+        </div>
+        <div class="card">
+            <img aria-hidden="true" src="/static/images/gem.svg" alt="" width="76" height="76">
+            <h2>{{ t.card3_title }}</h2>
+            <p>{{ t.card3_desc }}</p>
+        </div>
+        <div class="card">
+            <img aria-hidden="true" src="/static/images/gem.svg" alt="" width="76" height="76">
+            <h2>{{ t.card4_title }}</h2>
+            <p>{{ t.card4_desc }}</p>
+        </div>
+    </div>
+    <a class="button-solid" href="#order-catalog">{{ t.cards_cta }}</a>
+</section>
+
+<!-- LIVE GOLD & SILVER RATE STRIP -->
+<section class="rate-strip" id="live-rates">
+    <div class="container rate-strip-inner">
+        <div class="rate-badge-title">
+            <span class="live-dot"></span>
+            <span>{{ t.rate_live_label }}</span>
+        </div>
+        <div class="rate-cards">
+            <div class="rate-pill">
+                <span>{{ t.rate_24k }}:</span>
+                <strong id="rate-24k">₹{{ rates.gold_24k_10g | inr }}</strong>
+                <small id="rate-24k-g">(₹{{ (rates.gold_24k_10g / 10) | inr }}{{ t.rate_per_g }})</small>
+            </div>
+            <div class="rate-pill">
+                <span>{{ t.rate_22k }}:</span>
+                <strong id="rate-22k">₹{{ rates.gold_22k_10g | inr }}</strong>
+                <small id="rate-22k-g">(₹{{ (rates.gold_22k_10g / 10) | inr }}{{ t.rate_per_g }})</small>
+            </div>
+            <div class="rate-pill">
+                <span>{{ t.rate_18k }}:</span>
+                <strong id="rate-18k">₹{{ rates.gold_18k_10g | inr }}</strong>
+                <small id="rate-18k-g">(₹{{ (rates.gold_18k_10g / 10) | inr }}{{ t.rate_per_g }})</small>
+            </div>
+            <div class="rate-pill">
+                <span>{{ t.rate_silver }}:</span>
+                <strong id="rate-silver">₹{{ rates.silver_1kg | inr }}</strong>
+                <small id="rate-silver-g">(₹{{ (rates.silver_1kg / 1000) | inr }}{{ t.rate_per_g }})</small>
+            </div>
+        </div>
+        <div class="rate-meta">
+            <span id="rate-source-text">{{ rates.source }} • {{ t.rate_updated }} {{ rates.updated_at }}</span>
+            <button type="button" class="rate-refresh-btn" id="refresh-rates-btn">{{ t.rate_refresh }}</button>
+        </div>
+    </div>
+</section>
+
+<!-- ABOUT SECTION -->
+<section id="about" class="standard">
+    <div class="container">
+        <div class="about-visual">
+            <img loading="lazy" src="/static/images/workshop-craft.jpg" alt="Kalikadevi Jewelers Goldsmith Craftsmanship">
+        </div>
+        <div class="content">
+            <span class="sub">{{ t.about_sub }}</span>
+            <div class="neon"><span>{{ t.about_sub }}</span></div>
+            <h2>{{ t.about_title }}</h2>
+            <p>{{ t.about_p1 }}</p>
+            <p>{{ t.about_p2 }}</p>
+            <a class="button-solid" href="tel:+919980084378">{{ t.about_cta }}</a>
+        </div>
+    </div>
+</section>
+
+<!-- SERVICES SECTION -->
+<section id="services" class="standard">
+    <div class="container">
+        <span class="sub">{{ t.services_sub }}</span>
+        <div class="neon"><span>{{ t.services_sub }}</span></div>
+        <h2>{{ t.services_title }}</h2>
+        <p style="max-width: 38em; margin: auto;">{{ t.services_desc }}</p>
+
+        <div class="services">
+            <div class="card">
+                <img loading="lazy" aria-hidden="true" src="/static/images/gem.svg" alt="" width="68" height="68">
+                <h3><span>{{ t.srv1_span }}</span> {{ t.srv1_title }}</h3>
+                <ul>
+                    {% for item in t.srv1_list %}
+                    <li>{{ item }}</li>
+                    {% endfor %}
+                </ul>
+                <a class="button-solid" href="#order-catalog">{{ t.srv_cta_order }}</a>
+            </div>
+
+            <div class="card">
+                <img loading="lazy" aria-hidden="true" src="/static/images/gem-white.svg" alt="" width="68" height="68">
+                <h3><span>{{ t.srv2_span }}</span> {{ t.srv2_title }}</h3>
+                <ul>
+                    {% for item in t.srv2_list %}
+                    <li>{{ item }}</li>
+                    {% endfor %}
+                </ul>
+                <a class="button-solid" href="#order-catalog">{{ t.srv_cta_order }}</a>
+            </div>
+
+            <div class="card">
+                <img loading="lazy" aria-hidden="true" src="/static/images/gem.svg" alt="" width="68" height="68">
+                <h3><span>{{ t.srv3_span }}</span> {{ t.srv3_title }}</h3>
+                <ul>
+                    {% for item in t.srv3_list %}
+                    <li>{{ item }}</li>
+                    {% endfor %}
+                </ul>
+                <a class="button-solid" href="#custom-repair">{{ t.srv_cta_book }}</a>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- PORTFOLIO / SHOWCASE GRID + ALL-ORNAMENTS ONLINE ORDERING -->
+<section id="portfolio" class="standard">
+    <div class="container">
+        <span class="sub">{{ t.portfolio_sub }}</span>
+        <div class="neon"><span>{{ t.portfolio_sub }}</span></div>
+        <h2>{{ t.portfolio_title }}</h2>
+        <p style="max-width: 38em; margin: auto;">{{ t.portfolio_desc }}</p>
+
+        <div class="grid">
+            <div class="grid-item"><img loading="lazy" src="/static/images/ornament-mangalsutra.jpg" alt="Mangalsutra"><span class="grid-caption">{{ 'ಮಾಂಗಲ್ಯಸೂತ್ರ' if lang == 'kn' else '22K Mangalsutra' }}</span></div>
+            <div class="grid-item"><img loading="lazy" src="/static/images/ornament-necklace.jpg" alt="Bridal Haar"><span class="grid-caption">{{ 'ಮದುವೆ ಹಾರ' if lang == 'kn' else 'Bridal Temple Haar' }}</span></div>
+            <div class="grid-item"><img loading="lazy" src="/static/images/ornament-bangles.jpg" alt="Gold Bangles"><span class="grid-caption">{{ 'ಚಿನ್ನದ ಬಳೆಗಳು' if lang == 'kn' else 'Hand-Carved Bangles' }}</span></div>
+            <div class="grid-item"><img loading="lazy" src="/static/images/ornament-earrings.jpg" alt="Jhumkas"><span class="grid-caption">{{ 'ಜುಮುಕಿ ಓಲೆಗಳು' if lang == 'kn' else 'Gold Jhumkas' }}</span></div>
+            <div class="grid-item"><img loading="lazy" src="/static/images/ornament-rings.jpg" alt="Gold Rings"><span class="grid-caption">{{ 'ಚಿನ್ನದ ಉಂಗುರಗಳು' if lang == 'kn' else 'Gold Rings' }}</span></div>
+            <div class="grid-item"><img loading="lazy" src="/static/images/ornament-silver.jpg" alt="Silver Payal & Pooja"><span class="grid-caption">{{ 'ಬೆಳ್ಳಿ ಕಾಲ್ಗೆಜ್ಜೆ ಮತ್ತು ಪೂಜಾ' if lang == 'kn' else '925 Silver & Pooja' }}</span></div>
+        </div>
+    </div>
+</section>
+
+<!-- INTERACTIVE ONLINE ORDERING CATALOG -->
+<section id="order-catalog" class="standard">
+    <div class="container">
+        <div class="catalog-controls">
+            <div class="search-row">
+                <input type="text" id="catalog-search" placeholder="{{ t.filter_search }}">
+                <select id="catalog-metal">
+                    <option value="all">{{ t.filter_all_metals }}</option>
+                    <option value="22K Gold">22K Gold</option>
+                    <option value="24K Gold">24K Gold</option>
+                    <option value="925 Silver">925 Silver</option>
+                </select>
+            </div>
+            <div class="category-tabs" id="category-tabs">
+                {% for c in categories %}
+                <button type="button" class="cat-tab {{ 'active' if loop.first else '' }}" data-cat="{{ c.id }}">
+                    {{ c.kn if lang == 'kn' else c.en }}
+                </button>
+                {% endfor %}
+            </div>
+        </div>
+
+        <div class="product-grid" id="product-grid">
+            {% for p in products %}
+            <div class="product-card" data-id="{{ p.id }}" data-cat="{{ p.category }}" data-metal="{{ p.metal }}">
+                <div class="product-img-wrap">
+                    <span class="metal-badge">{{ p.metal }}</span>
+                    <img loading="lazy" src="{{ p.image_url }}" alt="{{ p.name_kn if lang == 'kn' else p.name_en }}">
+                </div>
+                <div class="product-body">
+                    <h3>{{ p.name_kn if lang == 'kn' else p.name_en }}</h3>
+                    <p class="product-desc">{{ p.desc_kn if lang == 'kn' else p.desc_en }}</p>
+                    <div class="product-footer">
+                        <div class="price-breakdown">
+                            <div class="price-row"><span>{{ t.weight_label }}</span><span>{{ p.weight_grams }} g</span></div>
+                            <div class="price-row"><span>{{ t.metal_val_label }}</span><span>₹{{ p.metal_value | inr }}</span></div>
+                            <div class="price-row"><span>{{ t.making_label }}</span><span>₹{{ p.making_charge | inr }}</span></div>
+                            <div class="price-row price-total"><span>{{ t.est_total_label }}</span><span>₹{{ p.estimated_total | inr }}</span></div>
+                        </div>
+                        <div class="product-actions">
+                            <button type="button" class="button-solid add-cart-btn"
+                                    data-id="{{ p.id }}"
+                                    data-name="{{ p.name_kn if lang == 'kn' else p.name_en }}"
+                                    data-metal="{{ p.metal }}"
+                                    data-weight="{{ p.weight_grams }}"
+                                    data-price="{{ p.estimated_total }}">
+                                {{ t.add_to_cart }}
+                            </button>
+                            <a class="button-outline-red"
+                               href="{{ p.wa_order_url }}" target="_blank" rel="noopener">
+                                {{ 'WhatsApp ನಲ್ಲಿ ಆರ್ಡರ್ ಮಾಡಿ' if lang == 'kn' else 'Order on WhatsApp' }}
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+
+        <!-- CART & NO-SIGNUP CHECKOUT -->
+        <div class="panel-box" id="cart-section">
+            <h2 style="margin-bottom: 0.6em;">{{ t.cart_title }}</h2>
+            <div id="cart-items-box">
+                <p>{{ t.cart_empty }}</p>
+            </div>
+            <div id="cart-total-row" style="display:none; font-size: 1em; font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif; margin: 1em 0; color: #fa2044;">
+                {{ t.est_total_label }} <span id="cart-total-val">₹0</span>
+            </div>
+
+            <form id="checkout-form" class="form-grid form-grid-2" style="margin-top: 1.2em;">
+                <div class="field-group">
+                    <label for="co-name">{{ t.checkout_name }}</label>
+                    <input id="co-name" type="text" required>
+                </div>
+                <div class="field-group">
+                    <label for="co-phone">{{ t.checkout_phone }}</label>
+                    <input id="co-phone" type="tel" required placeholder="98XXXXXXXX">
+                </div>
+                <div class="field-group" style="grid-column: 1 / -1;">
+                    <label for="co-village">{{ t.checkout_village }}</label>
+                    <input id="co-village" type="text" required placeholder="Kokatnur / Sindagi / Village name">
+                </div>
+                <div class="field-group">
+                    <label for="co-payment">{{ t.checkout_payment }}</label>
+                    <select id="co-payment">
+                        <option value="pay_at_shop">{{ t.pay_shop }}</option>
+                        <option value="advance_booking">{{ t.pay_advance }}</option>
+                    </select>
+                </div>
+                <div class="field-group">
+                    <label for="co-delivery">{{ t.checkout_delivery }}</label>
+                    <select id="co-delivery">
+                        <option value="shop_pickup">{{ t.del_pickup }}</option>
+                        <option value="local_delivery">{{ t.del_local }}</option>
+                    </select>
+                </div>
+                <div class="field-group advance-only" style="display:none;">
+                    <label for="co-adv-amt">{{ t.adv_amount }}</label>
+                    <input id="co-adv-amt" type="number" min="0" value="2000">
+                </div>
+                <div class="field-group advance-only" style="display:none;">
+                    <label for="co-adv-ref">{{ t.adv_ref }}</label>
+                    <input id="co-adv-ref" type="text" placeholder="UPI Ref / Note">
+                </div>
+                <div class="field-group" style="grid-column: 1 / -1;">
+                    <label for="co-notes">{{ t.checkout_notes }}</label>
+                    <input id="co-notes" type="text">
+                </div>
+                <div style="grid-column: 1 / -1; display:flex; flex-wrap:wrap; gap:0.9em; align-items:center;">
+                    <button type="submit" class="button-solid" style="margin:0;">{{ t.place_order_btn }}</button>
+                    <button type="button" id="wa-cart-direct-btn" class="button-outline-red">
+                        {{ 'WhatsApp ಮೂಲಕ ನೇರವಾಗಿ ಆರ್ಡರ್ ಮಾಡಿ' if lang == 'kn' else 'Order Cart Directly on WhatsApp' }}
+                    </button>
+                </div>
+            </form>
+            <div id="checkout-result"></div>
+        </div>
+    </div>
+</section>
+
+<!-- CUSTOM DESIGN & JEWELLERY REPAIR BOOKING -->
+<section id="custom-repair" class="standard">
+    <div class="container">
+        <span class="sub">{{ t.custom_sub }}</span>
+        <div class="neon"><span>{{ t.custom_sub }}</span></div>
+        <h2>{{ t.custom_title }}</h2>
+        <p style="max-width: 38em; margin: auto;">{{ t.custom_desc }}</p>
+
+        <div class="panel-box">
+            <form id="repair-form" class="form-grid form-grid-2">
+                <div class="field-group">
+                    <label for="req-type">{{ t.custom_sub }}</label>
+                    <select id="req-type">
+                        <option value="repair">{{ t.req_type_repair }}</option>
+                        <option value="custom_design">{{ t.req_type_custom }}</option>
+                    </select>
+                </div>
+                <div class="field-group">
+                    <label for="req-payment">{{ t.checkout_payment }}</label>
+                    <select id="req-payment">
+                        <option value="pay_at_shop">{{ t.pay_shop }}</option>
+                        <option value="advance_booking">{{ t.pay_advance }}</option>
+                    </select>
+                </div>
+                <div class="field-group">
+                    <label for="req-name">{{ t.checkout_name }}</label>
+                    <input id="req-name" type="text" required>
+                </div>
+                <div class="field-group">
+                    <label for="req-phone">{{ t.checkout_phone }}</label>
+                    <input id="req-phone" type="tel" required>
+                </div>
+                <div class="field-group">
+                    <label for="req-village">{{ t.checkout_village }}</label>
+                    <input id="req-village" type="text" required>
+                </div>
+                <div class="field-group">
+                    <label for="req-ornament">{{ t.ornament_type_label }}</label>
+                    <input id="req-ornament" type="text" required>
+                </div>
+                <div class="field-group">
+                    <label for="req-metal">{{ t.metal_label }}</label>
+                    <select id="req-metal">
+                        <option value="22K Gold">22K Gold</option>
+                        <option value="24K Gold">24K Gold</option>
+                        <option value="925 Silver">925 Silver</option>
+                        <option value="Other Ornament">Other Ornament</option>
+                    </select>
+                </div>
+                <div class="field-group">
+                    <label for="req-weight">{{ t.approx_weight_label }}</label>
+                    <input id="req-weight" type="text" placeholder="e.g. 10g">
+                </div>
+                <div class="field-group" style="grid-column: 1 / -1;">
+                    <label for="req-desc">{{ t.req_desc_label }}</label>
+                    <textarea id="req-desc" rows="3" required></textarea>
+                </div>
+                <div style="grid-column: 1 / -1;">
+                    <button type="submit" class="button-solid">{{ t.submit_req_btn }}</button>
+                </div>
+            </form>
+            <div id="repair-result"></div>
+        </div>
+    </div>
+</section>
+
+<!-- REVIEWS -->
+<section id="reviews" class="standard">
+    <div class="container">
+        <span class="sub">{{ t.reviews_sub }}</span>
+        <div class="neon"><span>{{ t.reviews_sub }}</span></div>
+        <h2>{{ t.reviews_title }}</h2>
+        <p style="max-width: 38em; margin: auto;">{{ t.reviews_desc }}</p>
+        <div class="reviews-box">
+            <div class="card">
+                <span class="name">Basavaraj Patil — Kokatnur <img src="/static/images/stars.svg" alt="5 stars"></span>
+                <p>{{ 'ಉಮೇಶ್ ಪತ್ತಾರ್ ಅವರ ಕೆಲಸ ಬಹಳ ಶುದ್ಧವಾಗಿದೆ. ನಮ್ಮ ಮಗಳ ಮದುವೆಯ ಮಾಂಗಲ್ಯಸೂತ್ರ ಮತ್ತು ಹಾರವನ್ನು ಸರಿಯಾದ ಸಮಯಕ್ಕೆ ಮಾಡಿಕೊಟ್ಟರು.' if lang == 'kn' else 'Umesh Pattar crafted our daughter’s wedding Mangalsutra and Haar with exact gram weight and complete transparency. Truly trustworthy.' }}</p>
+            </div>
+            <div class="card">
+                <span class="name">Sharanappa Biradar — Sindagi <img src="/static/images/stars.svg" alt="5 stars"></span>
+                <p>{{ 'ತುಂಡಾದ ಚಿನ್ನದ ಸರವನ್ನು ಒಂದೇ ದಿನದಲ್ಲಿ ಹೊಸದರಂತೆ ರಿಪೇರಿ ಮಾಡಿಕೊಟ್ಟರು. ಲೈವ್ ಚಿನ್ನದ ದರ ನೋಡುವುದರಿಂದ ನಂಬಿಕೆ ಇನ್ನೂ ಹೆಚ್ಚಾಗಿದೆ.' if lang == 'kn' else 'Fixed a broken gold chain the same day and polished our old bangles like new. Showing the live gold rate builds total confidence.' }}</p>
+            </div>
+            <div class="card">
+                <span class="name">Lakshmi Kulkarni — Vijaypura <img src="/static/images/stars.svg" alt="5 stars"></span>
+                <p>{{ 'ಬೆಳ್ಳಿ ಕಾಲ್ಗೆಜ್ಜೆ ಮತ್ತು ಪೂಜಾ ಸಾಮಗ್ರಿಗಳನ್ನು ಆನ್‌ಲೈನ್‌ನಲ್ಲಿ ಬುಕ್ ಮಾಡಿ ಅಂಗಡಿಯಲ್ಲಿ ಹಣ ಪಾವತಿಸಿ ತೆಗೆದುಕೊಂಡೆವು. ತುಂಬಾ ಸರಳ ವ್ಯವಸ್ಥೆ.' if lang == 'kn' else 'Booked silver payal and pooja diya online and picked them up at the Kokatnur shop with Pay at Shop. Very simple and honest service.' }}</p>
+            </div>
+            <div class="card">
+                <span class="name">Mallikarjun Gowda — Almel <img src="/static/images/stars.svg" alt="5 stars"></span>
+                <p>{{ 'ನಮ್ಮಿಷ್ಟದ ವಿನ್ಯಾಸದ ಉಂಗುರ ಮತ್ತು ಬಳೆಗಳನ್ನು ಅತ್ಯುತ್ತಮ ಗುಣಮಟ್ಟದಲ್ಲಿ ಮಾಡಿಕೊಟ್ಟಿದ್ದಾರೆ. ಹತ್ತಿರದ ಗ್ರಾಮದವರಿಗೆ ಅತ್ಯುತ್ತಮ ಅಂಗಡಿ.' if lang == 'kn' else 'Ordered custom-size rings and bangles with advance booking. Exact craftsmanship and clear communication on WhatsApp.' }}</p>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- QUALITIES / OWNER SPLIT -->
+<section id="quality" class="standard">
+    <div class="container">
+        <div class="content">
+            <span class="sub">{{ t.quality_sub }}</span>
+            <div class="neon"><span>{{ t.quality_sub }}</span></div>
+            <h2>{{ t.quality_title }}</h2>
+            <p>{{ t.quality_p1 }}</p>
+            <p>{{ t.quality_p2 }}</p>
+            <span class="signature">{{ t.quality_sig }}</span>
+            <span class="title">{{ t.quality_role }}</span>
+        </div>
+        <img loading="lazy" src="/static/images/workshop-craft.jpg" alt="Umesh Pattar Goldsmith Workshop">
+    </div>
+</section>
+
+{% endblock %}

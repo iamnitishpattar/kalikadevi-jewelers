@@ -1,0 +1,176 @@
+/* Dark Mode Core Styles and navigation */
+.neon {
+  font-family: 'neon', 'Noto Sans Kannada', cursive;
+  color: #fff;
+  display: none;
+  justify-content: center;
+  z-index: 10;
+  margin-bottom: 0.6em;
+  position: relative;
+  font-size: 1.5em;
+}
+
+.neon span {
+  font-family: 'neon', 'Noto Sans Kannada', cursive;
+  color: #fff;
+  animation: neonGlow 3s linear infinite;
+}
+
+@media screen and (min-width: 1024px) {
+  #about .neon,
+  #quality .neon {
+    justify-content: flex-start;
+  }
+}
+
+.dark-mode-button {
+  background: var(--primary);
+  border: none;
+  height: 2em;
+  width: 2em;
+  border-radius: 50%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  position: relative;
+  overflow: hidden;
+  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.35);
+}
+
+.dark-mode-button img {
+  width: 1em;
+  position: absolute;
+  transition: transform .3s, opacity .3s;
+}
+
+.top-dark-mode-button .moon {
+  transform: translateY(0);
+  opacity: 1;
+}
+
+.top-dark-mode-button .sun {
+  transform: translateY(1.5em);
+  opacity: 0;
+}
+
+body.dark-mode .top-dark-mode-button {
+  background: var(--primaryDark);
+}
+
+body.dark-mode .top-dark-mode-button .moon {
+  transform: translateY(-1.5em);
+  opacity: 0;
+}
+
+body.dark-mode .top-dark-mode-button .sun {
+  transform: translateY(0);
+  opacity: 1;
+}
+
+/* Dark Mode Overrides */
+body.dark-mode {
+  background: var(--dark);
+  color: #fff;
+}
+
+body.dark-mode h1,
+body.dark-mode h2,
+body.dark-mode p,
+body.dark-mode li,
+body.dark-mode span {
+  color: #fff;
+}
+
+body.dark-mode h3 {
+  color: var(--primary);
+}
+
+body.dark-mode .standard .sub {
+  display: none;
+}
+
+body.dark-mode .neon {
+  display: flex;
+}
+
+body.dark-mode .button-solid {
+  background: transparent;
+  color: var(--primary) !important;
+  border: 1px solid #444;
+  border-left-color: #000;
+  border-radius: 0.25em;
+  text-shadow: 0 -0.05em 0 #000;
+  box-shadow: 0 0.11em 0 #000;
+  animation: glow 1.2s ease-out infinite alternate;
+}
+
+body.dark-mode .button-solid:before {
+  display: none;
+}
+
+body.dark-mode .button-solid:hover {
+  background-color: var(--primary);
+  color: #fff !important;
+}
+
+body.dark-mode .navbar-menu {
+  background: var(--dark);
+}
+
+body.dark-mode .side-nav a {
+  color: #fff;
+}
+
+body.dark-mode #cards .card {
+  background: #181616;
+  box-shadow: 0px 0px 1.25em -0.25em rgba(250, 32, 68, 0.7);
+  border: 0.05em solid var(--primary);
+  border-bottom: 0.25em solid var(--primary);
+}
+
+body.dark-mode #services .card {
+  background: #181616;
+  border: 0.05em solid var(--primary);
+  border-bottom: 0.25em solid var(--primary);
+}
+
+body.dark-mode #services .card:nth-child(2) {
+  background: var(--primaryDark);
+  box-shadow: 0px 0px 1.25em -0.25em rgba(250, 32, 68, 0.7);
+}
+
+body.dark-mode #services .card:nth-child(2) h3,
+body.dark-mode #services .card:nth-child(2) span {
+  color: #fff;
+}
+
+body.dark-mode #services .card:nth-child(2) .button-solid {
+  border: 2px solid #fff;
+  color: #fff !important;
+  animation: glowWhite 1.2s ease-out infinite alternate;
+  background: transparent;
+}
+
+body.dark-mode #services .card:nth-child(2) .button-solid:hover {
+  background: #fff;
+  color: #000 !important;
+}
+
+body.dark-mode #portfolio .grid:before {
+  background: var(--primaryDark);
+}
+
+body.dark-mode #reviews .card {
+  border-radius: 0.25em;
+  background: #181616;
+  box-shadow: 0px 0px 1.25em -0.25em #fa2044;
+  border: 0.05em solid var(--primary);
+}
+
+body.dark-mode #quality img {
+  border: 0.05em solid var(--primary);
+}
+
+body.dark-mode #quality .title {
+  color: var(--primary);
+}

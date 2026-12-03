@@ -1,0 +1,106 @@
+# Brain (`brain.md`) — Kalikadevi Jewelers Project Memory & Changelog
+
+> **Purpose**: Persistent log of all conversations, requirements, decisions, design specs, architecture notes, generated assets, and updates made throughout the development of the **Kalikadevi Jewelers** full-stack web application.
+
+---
+
+## Current Project State
+- **Phase**: Full-Stack Application Implemented & Tested
+- **Runtime**: Python `3.15.2` (`.venv`), FastAPI + Uvicorn + Jinja2 + SQLite (`kalikadevi.db`)
+- **Owner Admin PIN**: `9980` (configurable via `KALIKADEVI_ADMIN_PIN` environment variable)
+
+---
+
+## Confirmed Facts & Business Profile
+- **Shop Name**: Kalikadevi Jewelers (ಕಾಳಿಕಾದೇವಿ ಜ್ಯುವೆಲರ್ಸ್)
+- **Owner**: Umesh Pattar
+- **Phone Number**: `9980084378`
+- **Address**: Kokatnur, Tq Sindagi, Dist Vijaypura, Karnataka - 586115
+- **Services**: Goldsmiths, Gold & Ornament Sellers, Jewellery Repair, Custom Jewellery Making (ALL ornament categories included).
+- **Languages**: Bilingual **English** and **Kannada (ಕನ್ನಡ)** switchable across the entire site (`/set-lang/en` and `/set-lang/kn`).
+- **Live Gold Rate**: Live Bullion Feed (INR) + Kokatnur Shop Rate override, with automatic per-gram breakdown on every ornament (`Weight × Live Rate + Making Charges`).
+- **Payment Options**: Both **Pay at Shop** and **Booking with Advance** supported at checkout & custom/repair booking.
+- **Checkout**: No-signup Quick Checkout (Name + Phone Number + Village/Address) with instant Order ID (`KJ-1001`) / Repair Request ID (`KR-1001`), `/track` lookup, and one-tap WhatsApp confirmation to `9980084378`.
+
+---
+
+## Reference Website Study (`https://www.westsideelectricalnw.com/`)
+- **Exact Fonts** (downloaded directly into `static/fonts/`):
+  - `RussoOne-Regular.ttf` (`'Russo'`) for `h1`, `h2`
+  - `Barlow-Regular.ttf` (`'Barlow'`) & `Barlow-Bold.ttf` (`'BarlowBold'`) for `body`, `p`, `li`, `.sub`, `h3`, `.button-solid`, nav, footer
+  - `Yellowtail-Regular.ttf` (`'neon'`) for glowing `.neon` eyebrow headers in Dark Mode
+  - `Roboto` for hero subtitle + `Noto Sans Kannada` strictly as Kannada-glyph fallback
+- **Exact Palette & Layout**:
+  - Default `dark-mode` (`#121212` bg, `#181616` cards, `#232323` footer) + Light/Dark toggle (`#ffffff` bg / `#292929` text)
+  - Primary Accent: `#fa2044` / `#9b021c`
+  - Diagonal `.white-clip` + `.red-clip` hero cut, 4 staggered overlapping `#cards`, Live Rate bar, `#about`, tiered 3-card `#services`, `#portfolio` 6-tile grid + full online ordering catalog, `#custom-repair` booking form, 2×2 `#reviews`, `#quality` owner split signed by **Umesh Pattar**, and angled `#footer`.
+
+---
+
+## Implemented Files & Generated Assets
+- **Backend & Data**:
+  - [main.py](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/main.py) — FastAPI server, bilingual routes (`/`, `/track`, `/admin`), live gold/silver rate fetcher (`/api/rates/refresh`), catalog API (`/api/products`), ordering API (`/api/orders`), custom/repair API (`/api/custom-repairs`), tracking API (`/api/track`), and admin endpoints.
+  - [db.py](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/db.py) — SQLite schema (`rates`, `products`, `orders`, `custom_repairs`) + initial seed of 12 products across all ornament categories.
+  - [translations.py](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/translations.py) — Complete English & Kannada (`kn`) translation dictionary and category list.
+  - [requirements.txt](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/requirements.txt) — Frozen Python dependencies (`fastapi`, `uvicorn`, `jinja2`, `python-multipart`).
+- **Templates & Frontend**:
+  - [templates/base.html](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/templates/base.html)
+  - [templates/index.html](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/templates/index.html)
+  - [templates/track.html](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/templates/track.html)
+  - [templates/admin.html](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/templates/admin.html)
+  - [static/js/app.js](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/static/js/app.js)
+  - CSS: `static/css/animations.css`, `root.css`, `local.css`, `grid.css`, `dark.css`, `shop.css`
+- **Custom Generated Images (`static/images/`)**:
+  - `hero-workshop.jpg`, `workshop-craft.jpg`, `ornament-mangalsutra.jpg`, `ornament-necklace.jpg`, `ornament-bangles.jpg`, `ornament-earrings.jpg`, `ornament-rings.jpg`, `ornament-chains.jpg`, `ornament-silver.jpg`
+  - Custom SVGs: `logo.svg`, `gem.svg`, `gem-white.svg`, `moon.svg`, `sun.svg`, `stars.svg`
+
+---
+
+## Conversation & Update Log
+
+### 2026-12-03 — Session 1: Kickoff & Documentation
+- Created/populated `PROJECT_PLAN.md` and `brain.md` with initial shop info and open questions.
+
+### 2026-12-03 — Session 2: Requirements & Reference Website Analysis
+- Confirmed live gold rate, both payment modes (Advance Booking & Pay at Shop), all ornament categories, and `https://www.westsideelectricalnw.com/` as the exact design & font model.
+- Recommended No-Signup Quick Checkout (Name + Phone + Village) + Phone/Order ID tracking.
+
+### 2026-12-03 — Session 3: Full-Stack Build & Verification
+- User confirmed: `"okay, implement"`.
+- Created `.venv` with Python `3.15.2` and installed `fastapi`, `uvicorn`, `jinja2`, `python-multipart`.
+- Downloaded the exact reference `.ttf` fonts (`RussoOne-Regular.ttf`, `Barlow-Regular.ttf`, `Barlow-Bold.ttf`, `Yellowtail-Regular.ttf`).
+- Generated 9 custom high-resolution goldsmith & ornament images via `image-generator` and saved them to `static/images/`.
+- Built the complete bilingual (English + Kannada) FastAPI + SQLite full-stack web application modeled strictly on `westsideelectricalnw.com`.
+- Fixed Jinja2 `o.items` dict-method collision in `templates/admin.html` (`o['items']`) discovered during automated verification.
+- Verified English & Kannada home pages, `/track`, `/admin` login & dashboard, all 12 ornament products, `pay_at_shop` + `advance_booking` orders, and custom/repair requests (`ALL_CHECKS_PASSED`).
+
+### 2026-12-03 — Session 4: WhatsApp Confirmation Integration (Buyer & Seller)
+- **User Decision**: Chose WhatsApp over normal SMS for buyer and seller confirmations.
+- **Actions Taken**:
+  - Created [whatsapp.py](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/whatsapp.py) with Indian phone normalization, bilingual (English + Kannada) confirmation/status message builders, 1-tap `wa.me` links, and automatic **Meta WhatsApp Cloud API** sender (`WHATSAPP_TOKEN` + `WHATSAPP_PHONE_ID`).
+  - Added `whatsapp_logs` table, `log_whatsapp()`, and `list_whatsapp_logs()` in [db.py](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/db.py).
+  - Updated [main.py](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/main.py) (`POST /api/orders`, `POST /api/custom-repairs`, `/admin/orders/{id}/status`, `/admin/repairs/{id}/status`) to dispatch background WhatsApp notifications to both buyer and seller (`9980084378`) when Cloud API is configured, and return bilingual `wa.me` links immediately.
+  - Updated [templates/admin.html](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/templates/admin.html) and [static/js/app.js](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/static/js/app.js) with 1-tap **"WhatsApp Buyer"** buttons per order/repair, WhatsApp status badge, and delivery logs.
+
+### 2026-12-03 — Session 5: Live Karnataka Gold & Silver Rate Accuracy Fix
+- **User Feedback**: Uploaded PhonePe MMTC-PAMP screenshot (`₹13,241.77/g + 3% GST = ₹1,36,390.24/10g`) vs. website showing `₹1,22,730 (₹12,209/g)`.
+- **Root Causes Found**:
+  1. `static/js/app.js` updated `10g` values on Refresh without updating the `/g` `<small>` spans (`₹1,22,730` vs `₹12,209/g`).
+  2. `main.py` used international XAU spot × `1.095` instead of true Indian Karnataka retail bullion rates.
+- **Fixes Applied**:
+  - Updated `fetch_live_market_rates()` in [main.py](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/main.py) to fetch live Karnataka retail bullion rates (GoodReturns Karnataka 24K/22K/18K Gold & Silver 1kg) first, with calibrated spot fallback (`1.144` gold / `1.26` silver).
+  - Added Indian `inr` formatting filter in [main.py](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/main.py) and synced `/g` spans in [templates/index.html](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/templates/index.html) and [static/js/app.js](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/static/js/app.js).
+
+### 2026-12-03 — Session 6: Direct Buying & Interactive Ordering via WhatsApp
+- **User Request**: Buyers should be able to buy and order ornaments directly through WhatsApp as well.
+- **Actions Taken**:
+  - Added **Order on WhatsApp** button directly on every ornament card ([templates/index.html](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/templates/index.html), [static/js/app.js](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/static/js/app.js)) and **Order Cart Directly on WhatsApp** in the cart section.
+  - Built stateful bilingual WhatsApp Ordering Bot (`handle_incoming_whatsapp_message` in [whatsapp.py](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/whatsapp.py)) backed by `wa_sessions` table in [db.py](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/db.py) — buyers can check live rates, browse ornaments, pick Pay at Shop / Advance Booking, and create real orders (`KJ-xxxx`) or repair requests (`KR-xxxx`) inside WhatsApp chat.
+  - Added Meta Cloud API Webhook endpoints (`GET/POST /api/whatsapp/webhook`) in [main.py](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/main.py).
+  - Added browser-based **WhatsApp Settings** form (`settings` table in SQLite) and **WhatsApp Ordering Bot Simulator** right inside `/admin` ([templates/admin.html](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/templates/admin.html)).
+  - Fixed product card alignment (`.product-footer` pushed to bottom with `margin-top: auto`), matched full-width `.product-actions` button sizing, fixed `.button-outline-red` white-on-red hover state, applied Indian `inr` formatting to card prices, and added `?v=20261203b` CSS/JS cache-busting in [templates/base.html](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/templates/base.html).
+  - Added `/api/admin/whatsapp-test` and **Send Test WhatsApp to Seller** button in `/admin`, plus deployment files ([render.yaml](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/render.yaml), [Procfile](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/Procfile), [.gitignore](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/.gitignore), and [DEPLOYMENT_AND_WHATSAPP_GUIDE.md](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/DEPLOYMENT_AND_WHATSAPP_GUIDE.md)).
+
+### 2026-12-03 — Session 7: GitHub Repository Setup
+- User created GitHub repo: `https://github.com/iamnitishpattar/kalikadevi-jewelers`
+- Added [README.md](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/README.md) and initialized local Git for push.

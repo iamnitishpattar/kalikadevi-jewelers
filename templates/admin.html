@@ -1,0 +1,290 @@
+{% extends "base.html" %}
+{% block content %}
+<section id="hero" style="min-height: 22em; padding-bottom: 5em;">
+    <div aria-hidden="true" id="dark"></div>
+    <div class="container hero-content">
+        <div class="heroText">
+            <h1 id="home-h">{{ 'Owner Dashboard — Umesh Pattar' if lang == 'en' else 'ಮಾಲೀಕರ ಡ್ಯಾಶ್‌ಬೋರ್ಡ್ — ಉಮೇಶ್ ಪತ್ತಾರ್' }}</h1>
+            <h2>{{ 'Manage Live Gold/Silver Rates, Ornaments, Online Orders & Repairs' if lang == 'en' else 'ಲೈವ್ ಚಿನ್ನ/ಬೆಳ್ಳಿ ದರ, ಆಭರಣಗಳು, ಆನ್‌ಲೈನ್ ಆರ್ಡರ್ ಮತ್ತು ರಿಪೇರಿ ನಿರ್ವಹಣೆ' }}</h2>
+        </div>
+    </div>
+    <div aria-hidden="true" class="white-clip"></div>
+    <div aria-hidden="true" class="red-clip"></div>
+</section>
+
+<section class="standard" style="padding-top: 2em;">
+    <div class="container">
+        {% if not authed %}
+        <div class="panel-box" style="max-width: 24em; margin: 2em auto;">
+            <h2>{{ 'Owner Login' if lang == 'en' else 'ಮಾಲೀಕರ ಲಾಗಿನ್' }}</h2>
+            {% if error %}<div class="alert-box">{{ error }}</div>{% endif %}
+            <form method="post" action="/admin/login" class="form-grid" style="margin-top: 1em;">
+                <div class="field-group">
+                    <label for="pin">{{ 'Owner PIN / Password' if lang == 'en' else 'ಮಾಲೀಕರ ಪಿನ್ / ಪಾಸ್‌ವರ್ಡ್' }}</label>
+                    <input id="pin" name="pin" type="password" required placeholder="Enter Owner PIN (default: 9980)">
+                </div>
+                <button type="submit" class="button-solid">{{ 'Login' if lang == 'en' else 'ಲಾಗಿನ್' }}</button>
+            </form>
+        </div>
+        {% else %}
+        <div style="text-align: right; margin-bottom: 1em;">
+            <a href="/admin/logout" class="button-transparent" style="color: #fa2044; border-color: #fa2044;">Logout</a>
+        </div>
+
+        <!-- WHATSAPP AUTOMATION STATUS & CONFIG -->
+        <div class="panel-box" style="margin-top: 0;">
+            <h2>WhatsApp Storefront &amp; Notifications (9980084378)</h2>
+            <p style="margin: 0.4em 0;">
+                Mode:
+                {% if wa_configured %}
+                <span class="status-badge">Auto Cloud API Active (Buyer &amp; Seller)</span>
+                {% else %}
+                <span class="status-badge">1-Tap WhatsApp Ordering Active</span>
+                <small style="display:block; margin-top:0.4em; opacity:0.85;">Buyers can already click <strong>Order on WhatsApp</strong> on every ornament card and in the Cart. To enable <strong>automatic WhatsApp chat ordering &amp; silent background confirmations</strong>, paste your Meta WhatsApp Cloud API Token and Phone ID below (Webhook URL: <code>/api/whatsapp/webhook</code>).</small>
+                {% endif %}
+            </p>
+            <form method="post" action="/admin/whatsapp-settings" class="form-grid form-grid-2" style="margin-top: 1em;">
+                <div class="field-group">
+                    <label>Meta WhatsApp Access Token</label>
+                    <input name="whatsapp_token" type="password" value="{{ wa_cfg.token }}" placeholder="EAAG...">
+                </div>
+                <div class="field-group">
+                    <label>Meta Phone Number ID</label>
+                    <input name="whatsapp_phone_id" type="text" value="{{ wa_cfg.phone_id }}" placeholder="e.g. 123456789012345">
+                </div>
+                <div class="field-group">
+                    <label>Webhook Verify Token</label>
+                    <input name="whatsapp_verify_token" type="text" value="{{ wa_cfg.verify_token }}">
+                </div>
+                <div class="field-group">
+                    <label>Seller WhatsApp Number</label>
+                    <input name="whatsapp_seller_phone" type="text" value="{{ wa_cfg.seller_phone }}">
+                </div>
+                <div style="grid-column: 1 / -1; display:flex; flex-wrap:wrap; gap:0.8em; align-items:center;">
+                    <button type="submit" class="button-solid" style="margin:0;">Save WhatsApp Settings</button>
+                    <button type="button" class="button-outline-red" id="wa-test-btn">Send Test WhatsApp to Seller</button>
+                </div>
+            </form>
+            <div id="wa-test-result" style="margin-top:0.75em; font-size:0.78em;"></div>
+
+            <!-- TEST WHATSAPP ORDERING CHATBOT -->
+            <div style="margin-top: 1.5em; padding-top: 1em; border-top: 1px dashed rgba(250,32,68,0.4);">
+                <h3 style="margin-bottom:0.5em;">Test WhatsApp Ordering Bot (Preview How Buyers Order in WhatsApp)</h3>
+                <div class="search-row" style="justify-content:flex-start;">
+                    <input id="sim-phone" type="text" value="9876543210" placeholder="Buyer Phone" style="min-width:10em;">
+                    <input id="sim-msg" type="text" value="hi" placeholder="Type: hi, 1, 2, kn, track KJ-1001" style="flex:1; min-width:14em;">
+                    <button type="button" class="button-solid" id="sim-send-btn">Send Test Message</button>
+                </div>
+                <pre id="sim-reply-box" style="white-space:pre-wrap; margin-top:0.8em; font-size:0.75em; background:rgba(0,0,0,0.25); padding:0.8em; border:1px solid rgba(250,32,68,0.35); display:none;"></pre>
+            </div>
+        </div>
+        <script>
+            document.getElementById("wa-test-btn")?.addEventListener("click", async () => {
+                const fd = new FormData();
+                fd.append("to_phone", "{{ wa_cfg.seller_phone }}");
+                const r = await fetch("/api/admin/whatsapp-test", { method: "POST", body: fd });
+                const d = await r.json();
+                const box = document.getElementById("wa-test-result");
+                box.innerHTML = `<div class="alert-box"><strong>${d.ok ? "Test Sent!" : "Not Sent"}:</strong> ${d.detail}</div>`;
+            });
+            document.getElementById("sim-send-btn")?.addEventListener("click", async () => {
+                const fd = new FormData();
+                fd.append("phone", document.getElementById("sim-phone").value);
+                fd.append("message", document.getElementById("sim-msg").value);
+                const r = await fetch("/api/admin/whatsapp-simulate", { method: "POST", body: fd });
+                const d = await r.json();
+                const box = document.getElementById("sim-reply-box");
+                box.style.display = "block";
+                box.textContent = "BOT REPLY TO BUYER:\n" + d.reply + (d.seller_notice ? "\n\n---\nNOTIFICATION TO SELLER (9980084378):\n" + d.seller_notice : "");
+            });
+        </script>
+
+        <!-- 1. LIVE RATES CONTROL -->
+        <div class="panel-box">
+            <h2>{{ 'Update Gold & Silver Rates' if lang == 'en' else 'ಚಿನ್ನ ಮತ್ತು ಬೆಳ್ಳಿ ದರ ನವೀಕರಿಸಿ' }}</h2>
+            <form method="post" action="/admin/rates" class="form-grid form-grid-2" style="margin-top: 1em;">
+                <div class="field-group">
+                    <label>24K Gold (per 10g ₹)</label>
+                    <input name="gold_24k_10g" type="number" step="1" value="{{ rates.gold_24k_10g }}" required>
+                </div>
+                <div class="field-group">
+                    <label>22K Gold (per 10g ₹)</label>
+                    <input name="gold_22k_10g" type="number" step="1" value="{{ rates.gold_22k_10g }}" required>
+                </div>
+                <div class="field-group">
+                    <label>18K Gold (per 10g ₹)</label>
+                    <input name="gold_18k_10g" type="number" step="1" value="{{ rates.gold_18k_10g }}" required>
+                </div>
+                <div class="field-group">
+                    <label>Silver (per 1kg ₹)</label>
+                    <input name="silver_1kg" type="number" step="1" value="{{ rates.silver_1kg }}" required>
+                </div>
+                <div class="field-group" style="grid-column: 1 / -1;">
+                    <label>Rate Label / Source</label>
+                    <input name="source" type="text" value="Kokatnur Shop Rate (Umesh Pattar)" required>
+                </div>
+                <div style="grid-column: 1 / -1; display: flex; gap: 1em; flex-wrap: wrap;">
+                    <button type="submit" class="button-solid">Save Shop Rates</button>
+                    <button type="button" class="button-solid" onclick="fetch('/api/rates/refresh',{method:'POST'}).then(()=>location.reload())">Fetch Live Market Rate</button>
+                </div>
+            </form>
+        </div>
+
+        <!-- 2. ADD NEW ORNAMENT -->
+        <div class="panel-box">
+            <h2>{{ 'Add New Ornament' if lang == 'en' else 'ಹೊಸ ಆಭರಣ ಸೇರಿಸಿ' }}</h2>
+            <form method="post" action="/admin/products" class="form-grid form-grid-2" style="margin-top: 1em;">
+                <div class="field-group">
+                    <label>Category</label>
+                    <select name="category">
+                        {% for c in categories if c.id != 'all' %}
+                        <option value="{{ c.id }}">{{ c.en }} ({{ c.kn }})</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="field-group">
+                    <label>Metal</label>
+                    <select name="metal">
+                        <option value="22K Gold">22K Gold</option>
+                        <option value="24K Gold">24K Gold</option>
+                        <option value="18K Gold">18K Gold</option>
+                        <option value="925 Silver">925 Silver</option>
+                    </select>
+                </div>
+                <div class="field-group">
+                    <label>Name (English)</label>
+                    <input name="name_en" type="text" required>
+                </div>
+                <div class="field-group">
+                    <label>Name (Kannada)</label>
+                    <input name="name_kn" type="text" required>
+                </div>
+                <div class="field-group">
+                    <label>Weight (grams)</label>
+                    <input name="weight_grams" type="number" step="0.1" required>
+                </div>
+                <div class="field-group">
+                    <label>Making Charge (₹)</label>
+                    <input name="making_charge" type="number" step="1" required>
+                </div>
+                <div class="field-group">
+                    <label>Image Path</label>
+                    <select name="image_url">
+                        <option value="/static/images/ornament-mangalsutra.jpg">Mangalsutra</option>
+                        <option value="/static/images/ornament-necklace.jpg">Necklace / Haar</option>
+                        <option value="/static/images/ornament-bangles.jpg">Bangles / Kadas</option>
+                        <option value="/static/images/ornament-earrings.jpg">Earrings / Jhumkas</option>
+                        <option value="/static/images/ornament-rings.jpg">Rings</option>
+                        <option value="/static/images/ornament-chains.jpg">Chains / Nose Pin / Kids</option>
+                        <option value="/static/images/ornament-silver.jpg">Silver Payal / Pooja</option>
+                    </select>
+                </div>
+                <div class="field-group">
+                    <label>Description (English)</label>
+                    <input name="desc_en" type="text" required>
+                </div>
+                <div class="field-group" style="grid-column: 1 / -1;">
+                    <label>Description (Kannada)</label>
+                    <input name="desc_kn" type="text" required>
+                </div>
+                <div style="grid-column: 1 / -1;">
+                    <button type="submit" class="button-solid">Add Ornament</button>
+                </div>
+            </form>
+        </div>
+
+        <!-- 3. ONLINE ORDERS -->
+        <div class="panel-box">
+            <h2>Online Orders ({{ orders|length }})</h2>
+            <div class="table-scroll">
+                <table class="admin-table">
+                    <thead>
+                        <tr><th>Order ID</th><th>Customer</th><th>Payment / Delivery</th><th>Items & Est. Total</th><th>Status</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for o in orders %}
+                        <tr>
+                            <td><strong>{{ o.order_code }}</strong><br><small>{{ o.created_at }}</small></td>
+                            <td>{{ o.customer_name }}<br>{{ o.phone }}<br><small>{{ o.village_address }}</small></td>
+                            <td>{{ o.payment_mode }}<br>{{ o.delivery_mode }}{% if o.advance_amount > 0 %}<br>Adv: ₹{{ o.advance_amount }} ({{ o.advance_ref }}){% endif %}</td>
+                            <td>
+                                {% for it in o['items'] %}
+                                <div>{{ it.name_en }} × {{ it.quantity }} (₹{{ "{:,.0f}".format(it.line_total) }})</div>
+                                {% endfor %}
+                                <strong>Total: ₹{{ "{:,.0f}".format(o.estimated_total) }}</strong>
+                            </td>
+                            <td>
+                                <form method="post" action="/admin/orders/{{ o.id }}/status">
+                                    <select name="status" onchange="this.form.submit()">
+                                        {% for st in ['pending','confirmed','crafting','ready','completed','cancelled'] %}
+                                        <option value="{{ st }}" {{ 'selected' if o.status == st else '' }}>{{ st }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </form>
+                                <a class="status-badge" style="margin-top:0.5em; text-decoration:none;" href="{{ o.wa_buyer_url }}" target="_blank" rel="noopener">WhatsApp Buyer</a>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- 4. CUSTOM & REPAIR REQUESTS -->
+        <div class="panel-box">
+            <h2>Custom Design & Repair Requests ({{ repairs|length }})</h2>
+            <div class="table-scroll">
+                <table class="admin-table">
+                    <thead>
+                        <tr><th>Req ID</th><th>Type</th><th>Customer</th><th>Ornament Details</th><th>Status</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for r in repairs %}
+                        <tr>
+                            <td><strong>{{ r.request_code }}</strong><br><small>{{ r.created_at }}</small></td>
+                            <td>{{ r.request_type }}<br><small>{{ r.payment_mode }}</small></td>
+                            <td>{{ r.customer_name }}<br>{{ r.phone }}<br><small>{{ r.village_address }}</small></td>
+                            <td>{{ r.ornament_type }} ({{ r.metal }}, {{ r.approx_weight }})<br><small>{{ r.description }}</small></td>
+                            <td>
+                                <form method="post" action="/admin/repairs/{{ r.id }}/status">
+                                    <select name="status" onchange="this.form.submit()">
+                                        {% for st in ['pending','confirmed','crafting','ready','completed','cancelled'] %}
+                                        <option value="{{ st }}" {{ 'selected' if r.status == st else '' }}>{{ st }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </form>
+                                <a class="status-badge" style="margin-top:0.5em; text-decoration:none;" href="{{ r.wa_buyer_url }}" target="_blank" rel="noopener">WhatsApp Buyer</a>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- 5. WHATSAPP DELIVERY LOGS -->
+        <div class="panel-box">
+            <h2>Recent WhatsApp Notification Logs ({{ wa_logs|length }})</h2>
+            <div class="table-scroll">
+                <table class="admin-table">
+                    <thead>
+                        <tr><th>Time</th><th>Ref Code</th><th>Recipient</th><th>Phone</th><th>Mode / Status</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for lg in wa_logs %}
+                        <tr>
+                            <td><small>{{ lg.created_at }}</small></td>
+                            <td><strong>{{ lg.ref_code }}</strong></td>
+                            <td>{{ lg.recipient_role }}</td>
+                            <td>{{ lg.phone }}</td>
+                            <td>{{ lg.mode }} — <strong>{{ lg.status }}</strong><br><small>{{ lg.detail }}</small></td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        {% endif %}
+    </div>
+</section>
+{% endblock %}
