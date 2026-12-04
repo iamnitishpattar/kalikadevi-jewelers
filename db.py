@@ -2,6 +2,7 @@ import json
 import os
 import sqlite3
 import ssl
+import time
 import urllib.parse
 from datetime import datetime
 from pathlib import Path
@@ -10,6 +11,16 @@ BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "kalikadevi.db"
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 IS_POSTGRES = DATABASE_URL.startswith("postgres://") or DATABASE_URL.startswith("postgresql://")
+
+_CACHE: dict = {"rates": None, "rates_ts": 0.0, "products": None, "products_ts": 0.0}
+CACHE_TTL = 60.0
+
+
+def invalidate_cache() -> None:
+    _CACHE["rates"] = None
+    _CACHE["rates_ts"] = 0.0
+    _CACHE["products"] = None
+    _CACHE["products_ts"] = 0.0
 
 
 class RowDict(dict):
@@ -433,10 +444,16 @@ def calculate_item_price(product: dict, rates: dict) -> dict:
 
 
 def get_rates() -> dict:
+    now = time.monotonic()
+    if _CACHE["rates"] is not None and (now - _CACHE["rates_ts"]) < CACHE_TTL:
+        return dict(_CACHE["rates"])
     conn = get_conn()
     row = conn.execute("SELECT * FROM rates WHERE id = 1").fetchone()
     conn.close()
-    return dict(row)
+    res = dict(row)
+    _CACHE["rates"] = res
+    _CACHE["rates_ts"] = now
+    return dict(res)
 
 
 def update_rates(
@@ -460,11 +477,26 @@ def update_rates(
     )
     conn.commit()
     conn.close()
+    invalidate_cache()
     return get_rates()
 
 
-def list_products(category: str | None = None, metal: str | None = None, query: str | None = None) -> list[dict]:
-    rates = get_rates()
+def list_products(
+    category: str | None = None,
+    metal: str | None = None,
+    query: str | None = None,
+    rates: dict | None = None,
+) -> list[dict]:
+    rates = rates or get_rates()
+    now = time.monotonic()
+    if not category or category == "all":
+        if (not metal or metal == "all") and not query:
+            if _CACHE["products"] is not None and (now - _CACHE["products_ts"]) < CACHE_TTL:
+                cached = [dict(r) for r in _CACHE["products"]]
+                for r in cached:
+                    r.update(calculate_item_price(r, rates))
+                return cached
+
     conn = get_conn()
     sql = "SELECT * FROM products WHERE 1=1"
     params: list = []
@@ -481,6 +513,11 @@ def list_products(category: str | None = None, metal: str | None = None, query: 
     sql += " ORDER BY featured DESC, id ASC"
     rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
     conn.close()
+
+    if (not category or category == "all") and (not metal or metal == "all") and not query:
+        _CACHE["products"] = [dict(r) for r in rows]
+        _CACHE["products_ts"] = now
+
     for r in rows:
         r.update(calculate_item_price(r, rates))
     return rows

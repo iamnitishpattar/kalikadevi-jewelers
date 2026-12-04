@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import BackgroundTasks, Cookie, FastAPI, Form, HTTPException, Query, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -40,6 +41,17 @@ def format_inr(value: float) -> str:
 
 
 app = FastAPI(title="Kalikadevi Jewelers")
+app.add_middleware(GZipMiddleware, minimum_size=500)
+
+
+@app.middleware("http")
+async def add_static_cache_headers(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        response.headers.setdefault("Cache-Control", "public, max-age=604800")
+    return response
+
+
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 templates.env.filters["inr"] = format_inr
@@ -163,7 +175,7 @@ def set_language(lang: str, next: str = "/"):
 def home_page(request: Request, kj_lang: Optional[str] = Cookie(default=None)):
     lang = get_lang(kj_lang)
     rates = db.get_rates()
-    products = db.list_products()
+    products = db.list_products(rates=rates)
     for p in products:
         p["wa_order_url"] = whatsapp.build_direct_product_order_url(p, lang)
     return templates.TemplateResponse(
@@ -330,6 +342,7 @@ def admin_add_product(
     )
     conn.commit()
     conn.close()
+    db.invalidate_cache()
     return RedirectResponse(url="/admin", status_code=303)
 
 
