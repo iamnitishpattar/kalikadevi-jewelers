@@ -2,6 +2,7 @@ import json
 import os
 import sqlite3
 import ssl
+import threading
 import time
 import urllib.parse
 from datetime import datetime
@@ -14,6 +15,8 @@ IS_POSTGRES = DATABASE_URL.startswith("postgres://") or DATABASE_URL.startswith(
 
 _CACHE: dict = {"rates": None, "rates_ts": 0.0, "products": None, "products_ts": 0.0}
 CACHE_TTL = 60.0
+_INIT_LOCK = threading.Lock()
+_DB_READY = False
 
 
 def invalidate_cache() -> None:
@@ -104,6 +107,7 @@ def get_conn():
             port=u.port or 5432,
             database=u.path.lstrip("/"),
             ssl_context=ssl_ctx,
+            timeout=10,
         )
         return PgConnWrapper(conn)
     conn = sqlite3.connect(DB_PATH)
@@ -116,8 +120,35 @@ def now_str() -> str:
 
 
 def init_db() -> None:
+    global _DB_READY
+    with _INIT_LOCK:
+        if _DB_READY:
+            return
+        _init_db_locked()
+        _DB_READY = True
+
+
+def _init_db_locked() -> None:
     conn = get_conn()
     cur = conn.cursor()
+
+    # Fast path: if tables and seed already exist (e.g. Neon restart), skip DDL
+    try:
+        cur.execute("SELECT COUNT(*) FROM rates WHERE id = 1")
+        r_cnt = cur.fetchone()[0]
+        cur.execute("SELECT COUNT(*) FROM products")
+        p_cnt = cur.fetchone()[0]
+        if r_cnt > 0 and p_cnt > 0:
+            conn.close()
+            return
+    except Exception:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        conn = get_conn()
+        cur = conn.cursor()
+
     id_col = "SERIAL PRIMARY KEY" if IS_POSTGRES else "INTEGER PRIMARY KEY AUTOINCREMENT"
 
     statements = [
@@ -444,6 +475,7 @@ def calculate_item_price(product: dict, rates: dict) -> dict:
 
 
 def get_rates() -> dict:
+    init_db()
     now = time.monotonic()
     if _CACHE["rates"] is not None and (now - _CACHE["rates_ts"]) < CACHE_TTL:
         return dict(_CACHE["rates"])

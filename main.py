@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import threading
 import urllib.request
 from pathlib import Path
 from typing import Optional
@@ -18,8 +19,6 @@ from translations import CATEGORIES, TRANSLATIONS
 
 BASE_DIR = Path(__file__).resolve().parent
 ADMIN_PIN = os.environ.get("KALIKADEVI_ADMIN_PIN", "9980")
-
-db.init_db()
 
 def format_inr(value: float) -> str:
     """Format a number using Indian digit grouping (e.g. 1,28,240)."""
@@ -42,6 +41,18 @@ def format_inr(value: float) -> str:
 
 app = FastAPI(title="Kalikadevi Jewelers")
 app.add_middleware(GZipMiddleware, minimum_size=500)
+
+
+@app.on_event("startup")
+def _startup_warm():
+    def _warm():
+        try:
+            db.init_db()
+            r = db.get_rates()
+            db.list_products(rates=r)
+        except Exception:
+            pass
+    threading.Thread(target=_warm, daemon=True).start()
 
 
 @app.middleware("http")

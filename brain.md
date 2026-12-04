@@ -120,3 +120,4 @@
   - Compressed/resized all 9 images in `static/images/` from ~7.4 MB down to ~860 KB total (`720px` cards, `1280px` hero).
   - Added 60-second in-memory TTL cache (`get_rates()`, `list_products()`, `invalidate_cache()`) in [db.py](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/db.py).
   - Added `GZipMiddleware` and 7-day `Cache-Control` headers for `/static/` in [main.py](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/main.py).
+  - Moved `init_db()` to a non-blocking startup warm thread with fast-path check and added 10s connection timeout in `pg8000` ([db.py](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/db.py), [main.py](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/main.py)) so Render binds `$PORT` immediately on cold start.
