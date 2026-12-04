@@ -205,11 +205,12 @@ header {
 .header-controls {
   position: fixed;
   top: 0.7em;
-  right: 3.6em;
+  right: 3.1em;
+  height: 2em;
   z-index: 2100;
   display: flex;
   align-items: center;
-  gap: 0.45em;
+  gap: 0.4em;
 }
 
 @media screen and (min-width: 1024px) {
@@ -217,6 +218,7 @@ header {
     position: absolute;
     top: 2.9em;
     right: 1.5em;
+    height: auto;
   }
 }
 
@@ -256,11 +258,14 @@ header {
 }
 
 .mobile-wrapper {
-  position: absolute;
+  position: fixed;
+  top: 0;
+  left: 0;
   width: 100%;
-  height: 3.5em;
-  z-index: 1000;
-  background: transparent;
+  height: 3.4em;
+  z-index: 1900;
+  background: rgba(18, 18, 18, 0.9);
+  border-bottom: 1px solid rgba(250, 32, 68, 0.35);
 }
 
 .mobile-nav {
@@ -272,33 +277,40 @@ header {
 }
 
 .mobile-wrapper img {
-  height: 2.2em;
-  margin-top: 0.5em;
+  height: 1.85em;
+  margin-top: 0;
+  display: block;
 }
 
 .hamburger {
   position: fixed;
-  right: 0.75em;
-  top: 0.9em;
-  padding: 0.3em;
+  right: 0.7em;
+  top: 0.7em;
+  width: 2em;
+  height: 2em;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  background: rgba(18, 18, 18, 0.65);
-  border: 1px solid rgba(250, 32, 68, 0.5);
+  background: rgba(18, 18, 18, 0.85);
+  border: 1px solid var(--primary);
   border-radius: 0.2em;
   z-index: 2200;
 }
 
 .hamburger-box {
-  width: 1.5em;
-  height: 1.2em;
-  display: inline-block;
+  width: 1.15em;
+  height: 0.9em;
+  display: block;
   position: relative;
 }
 
 .hamburger-inner,
 .hamburger-inner::before,
 .hamburger-inner::after {
-  width: 1.5em;
+  left: 0;
+  width: 1.15em;
   height: 0.12em;
   background-color: #fff;
   border-radius: 0.2em;
@@ -318,12 +330,12 @@ header {
 }
 
 .hamburger-inner::before {
-  top: -0.45em;
+  top: -0.35em;
 }
 
 .hamburger-inner::after {
-  bottom: -0.45em;
-  width: 1em;
+  bottom: -0.35em;
+  width: 0.8em;
 }
 
 .hamburger.is-active .hamburger-inner {
@@ -337,7 +349,7 @@ header {
 
 .hamburger.is-active .hamburger-inner::after {
   bottom: 0;
-  width: 1.5em;
+  width: 1.15em;
   transform: rotate(-45deg);
 }
 
