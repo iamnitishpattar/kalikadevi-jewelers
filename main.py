@@ -50,6 +50,7 @@ def _startup_warm():
             db.init_db()
             r = db.get_rates()
             db.list_products(rates=r)
+            db.get_all_settings()
         except Exception:
             pass
     threading.Thread(target=_warm, daemon=True).start()
@@ -187,8 +188,9 @@ def home_page(request: Request, kj_lang: Optional[str] = Cookie(default=None)):
     lang = get_lang(kj_lang)
     rates = db.get_rates()
     products = db.list_products(rates=rates)
+    sp = whatsapp.seller_phone()
     for p in products:
-        p["wa_order_url"] = whatsapp.build_direct_product_order_url(p, lang)
+        p["wa_order_url"] = whatsapp.build_direct_product_order_url(p, lang, seller_ph=sp)
     return templates.TemplateResponse(
         request,
         "index.html",
@@ -199,7 +201,7 @@ def home_page(request: Request, kj_lang: Optional[str] = Cookie(default=None)):
             "rates": rates,
             "products": products,
             "seller_wa_chat": whatsapp.build_wa_link(
-                whatsapp.seller_phone(),
+                sp,
                 "ನಮಸ್ಕಾರ ಉಮೇಶ್ ಪತ್ತಾರ್, ನನಗೆ ಆಭರಣ ಆರ್ಡರ್ ಮಾಡಬೇಕು" if lang == "kn" else "Namaste Umesh Pattar, I want to order jewellery on WhatsApp",
             ),
             "active_page": "home",
@@ -498,8 +500,9 @@ async def whatsapp_webhook_receive(request: Request, background_tasks: Backgroun
 @app.get("/api/products")
 def api_products(category: str = "all", metal: str = "all", q: str = "", lang: str = "en"):
     prods = db.list_products(category=category, metal=metal, query=q)
+    sp = whatsapp.seller_phone()
     for p in prods:
-        p["wa_order_url"] = whatsapp.build_direct_product_order_url(p, "kn" if lang == "kn" else "en")
+        p["wa_order_url"] = whatsapp.build_direct_product_order_url(p, "kn" if lang == "kn" else "en", seller_ph=sp)
     return {"products": prods}
 
 

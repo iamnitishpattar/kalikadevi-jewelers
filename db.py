@@ -13,7 +13,14 @@ DB_PATH = BASE_DIR / "kalikadevi.db"
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 IS_POSTGRES = DATABASE_URL.startswith("postgres://") or DATABASE_URL.startswith("postgresql://")
 
-_CACHE: dict = {"rates": None, "rates_ts": 0.0, "products": None, "products_ts": 0.0}
+_CACHE: dict = {
+    "rates": None,
+    "rates_ts": 0.0,
+    "products": None,
+    "products_ts": 0.0,
+    "settings": None,
+    "settings_ts": 0.0,
+}
 CACHE_TTL = 60.0
 _INIT_LOCK = threading.Lock()
 _DB_READY = False
@@ -24,6 +31,8 @@ def invalidate_cache() -> None:
     _CACHE["rates_ts"] = 0.0
     _CACHE["products"] = None
     _CACHE["products_ts"] = 0.0
+    _CACHE["settings"] = None
+    _CACHE["settings_ts"] = 0.0
 
 
 class RowDict(dict):
@@ -741,14 +750,26 @@ def list_whatsapp_logs(limit: int = 30) -> list[dict]:
     return rows
 
 
-def get_setting(key: str, default: str = "") -> str:
+def get_all_settings() -> dict[str, str]:
+    init_db()
+    now = time.monotonic()
+    if _CACHE["settings"] is not None and (now - _CACHE["settings_ts"]) < CACHE_TTL:
+        return dict(_CACHE["settings"])
     conn = get_conn()
-    row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    rows = conn.execute("SELECT key, value FROM settings").fetchall()
     conn.close()
-    return row["value"] if row else default
+    res = {r["key"]: r["value"] for r in rows}
+    _CACHE["settings"] = res
+    _CACHE["settings_ts"] = now
+    return dict(res)
+
+
+def get_setting(key: str, default: str = "") -> str:
+    return get_all_settings().get(key, default)
 
 
 def set_setting(key: str, value: str) -> None:
+    init_db()
     conn = get_conn()
     conn.execute(
         "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -756,6 +777,7 @@ def set_setting(key: str, value: str) -> None:
     )
     conn.commit()
     conn.close()
+    invalidate_cache()
 
 
 def get_wa_session(phone: str) -> dict:

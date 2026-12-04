@@ -19,10 +19,11 @@ def normalize_indian_phone(phone: str) -> str:
 
 
 def get_wa_config() -> dict:
-    token = (db.get_setting("whatsapp_token") or os.environ.get("WHATSAPP_TOKEN", "")).strip()
-    phone_id = (db.get_setting("whatsapp_phone_id") or os.environ.get("WHATSAPP_PHONE_ID", "")).strip()
-    verify_token = (db.get_setting("whatsapp_verify_token") or os.environ.get("WHATSAPP_VERIFY_TOKEN", "kalikadevi9980")).strip()
-    seller_ph = (db.get_setting("whatsapp_seller_phone") or os.environ.get("WHATSAPP_SELLER_PHONE", SELLER_PHONE_DEFAULT)).strip()
+    s = db.get_all_settings()
+    token = (s.get("whatsapp_token") or os.environ.get("WHATSAPP_TOKEN", "")).strip()
+    phone_id = (s.get("whatsapp_phone_id") or os.environ.get("WHATSAPP_PHONE_ID", "")).strip()
+    verify_token = (s.get("whatsapp_verify_token") or os.environ.get("WHATSAPP_VERIFY_TOKEN", "kalikadevi9980")).strip()
+    seller_ph = (s.get("whatsapp_seller_phone") or os.environ.get("WHATSAPP_SELLER_PHONE", SELLER_PHONE_DEFAULT)).strip()
     return {
         "token": token,
         "phone_id": phone_id,
@@ -45,8 +46,9 @@ def build_wa_link(phone: str, message: str) -> str:
     return f"https://wa.me/{norm}?text={urllib.parse.quote(message)}"
 
 
-def build_direct_product_order_url(product: dict, lang: str = "en") -> str:
+def build_direct_product_order_url(product: dict, lang: str = "en", seller_ph: str | None = None) -> str:
     name = product["name_kn"] if lang == "kn" else product["name_en"]
+    target_phone = seller_ph or seller_phone()
     if lang == "kn":
         msg = (
             f"ನಮಸ್ಕಾರ ಉಮೇಶ್ ಪತ್ತಾರ್ (ಕಾಳಿಕಾದೇವಿ ಜ್ಯುವೆಲರ್ಸ್) 🙏\n"
@@ -69,7 +71,7 @@ def build_direct_product_order_url(product: dict, lang: str = "en") -> str:
             f"Village: \n"
             f"Payment: Pay at Shop / Advance Booking"
         )
-    return build_wa_link(seller_phone(), msg)
+    return build_wa_link(target_phone, msg)
 
 
 def format_order_messages(order: dict) -> tuple[str, str]:
