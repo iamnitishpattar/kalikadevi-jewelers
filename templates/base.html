@@ -14,12 +14,12 @@
         href="https://fonts.googleapis.com/css2?family=Noto+Sans+Kannada:wght@400;700&family=Roboto:wght@400;700&display=swap"
         rel="stylesheet">
 
-    <link rel="stylesheet" href="/static/css/animations.css?v=20261204e">
-    <link rel="stylesheet" href="/static/css/root.css?v=20261204e">
-    <link rel="stylesheet" href="/static/css/local.css?v=20261204e">
-    <link rel="stylesheet" href="/static/css/grid.css?v=20261204e">
-    <link rel="stylesheet" href="/static/css/dark.css?v=20261204e">
-    <link rel="stylesheet" href="/static/css/shop.css?v=20261204e">
+    <link rel="stylesheet" href="/static/css/animations.css?v=20261204f">
+    <link rel="stylesheet" href="/static/css/root.css?v=20261204f">
+    <link rel="stylesheet" href="/static/css/local.css?v=20261204f">
+    <link rel="stylesheet" href="/static/css/grid.css?v=20261204f">
+    <link rel="stylesheet" href="/static/css/dark.css?v=20261204f">
+    <link rel="stylesheet" href="/static/css/shop.css?v=20261204f">
 </head>
 
 <body class="dark-mode">
@@ -122,10 +122,11 @@
 
     <script>
         window.APP_LANG = "{{ lang }}";
+        window.IS_LOGGED_IN = {{ 'true' if request.state.user else 'false' }};
         window.T = {{ t | tojson }};
         window.CATEGORIES = {{ categories | tojson }};
     </script>
-    <script defer src="/static/js/app.js?v=20261204e"></script>
+    <script defer src="/static/js/app.js?v=20261204f"></script>
     {% block scripts %}{% endblock %}
 </body>
 

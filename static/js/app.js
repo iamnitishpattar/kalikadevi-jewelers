@@ -137,10 +137,9 @@
                                     data-price="${p.estimated_total}">
                                     ${esc(T.add_to_cart)}
                                 </button>
-                                <a class="button-outline-red"
-                                   href="${esc(p.wa_order_url || 'https://wa.me/919980084378')}" target="_blank" rel="noopener">
-                                    ${LANG === "kn" ? "WhatsApp ನಲ್ಲಿ ಆರ್ಡರ್ ಮಾಡಿ" : "Order on WhatsApp"}
-                                </a>
+                                ${window.IS_LOGGED_IN
+                                    ? `<a class="button-outline-red" href="${esc(p.wa_order_url || 'https://wa.me/919980084378')}" target="_blank" rel="noopener">${LANG === "kn" ? "WhatsApp ನಲ್ಲಿ ಆರ್ಡರ್ ಮಾಡಿ" : "Order on WhatsApp"}</a>`
+                                    : `<a class="button-outline-red" href="/login?next=/#order-catalog">${esc(T.auth_login_to_order || "Login to Order")}</a>`}
                             </div>
                         </div>
                     </div>
@@ -325,6 +324,10 @@
                 body: JSON.stringify(payload),
             });
             const data = await res.json();
+            if (res.status === 401) {
+                window.location.href = "/login?next=/#cart-section";
+                return;
+            }
             if (!res.ok) {
                 resBox.innerHTML = `<div class="alert-box">${esc(data.detail || "Order failed")}</div>`;
                 return;
@@ -374,6 +377,10 @@
                 body: JSON.stringify(payload),
             });
             const data = await res.json();
+            if (res.status === 401) {
+                window.location.href = "/login?next=/#custom-repair";
+                return;
+            }
             if (!res.ok) {
                 resBox.innerHTML = `<div class="alert-box">${esc(data.detail || "Request failed")}</div>`;
                 return;

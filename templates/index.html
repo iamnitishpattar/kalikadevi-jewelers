@@ -210,10 +210,16 @@
                                     data-price="{{ p.estimated_total }}">
                                 {{ t.add_to_cart }}
                             </button>
+                            {% if request.state.user %}
                             <a class="button-outline-red"
                                href="{{ p.wa_order_url }}" target="_blank" rel="noopener">
                                 {{ 'WhatsApp ನಲ್ಲಿ ಆರ್ಡರ್ ಮಾಡಿ' if lang == 'kn' else 'Order on WhatsApp' }}
                             </a>
+                            {% else %}
+                            <a class="button-outline-red" href="/login?next=/#order-catalog">
+                                {{ t.auth_login_to_order }}
+                            </a>
+                            {% endif %}
                         </div>
                     </div>
                 </div>
@@ -221,7 +227,7 @@
             {% endfor %}
         </div>
 
-        <!-- CART & NO-SIGNUP CHECKOUT -->
+        <!-- CART & ACCOUNT-VERIFIED CHECKOUT -->
         <div class="panel-box" id="cart-section">
             <h2 style="margin-bottom: 0.6em;">{{ t.cart_title }}</h2>
             <div id="cart-items-box">
@@ -231,6 +237,7 @@
                 {{ t.est_total_label }} <span id="cart-total-val">₹0</span>
             </div>
 
+            {% if request.state.user %}
             <form id="checkout-form" class="form-grid form-grid-2" style="margin-top: 1.2em;">
                 <div class="field-group">
                     <label for="co-name">{{ t.checkout_name }}</label>
@@ -278,6 +285,16 @@
                 </div>
             </form>
             <div id="checkout-result"></div>
+            {% else %}
+            <div class="alert-box" style="margin-top: 1.2em;">
+                <strong style="display:block; margin-bottom:0.4em;">{{ t.auth_order_required_title }}</strong>
+                <p style="margin-bottom:0.8em;">{{ t.auth_order_required_desc }}</p>
+                <div style="display:flex; gap:0.8em; flex-wrap:wrap; align-items:center;">
+                    <a href="/login?next=/#cart-section" class="button-solid" style="margin:0;">{{ t.auth_login_btn }}</a>
+                    <a href="/signup?next=/#cart-section" class="button-outline-red">{{ t.auth_create_link }}</a>
+                </div>
+            </div>
+            {% endif %}
         </div>
     </div>
 </section>
@@ -291,6 +308,7 @@
         <p style="max-width: 38em; margin: auto;">{{ t.custom_desc }}</p>
 
         <div class="panel-box">
+            {% if request.state.user %}
             <form id="repair-form" class="form-grid form-grid-2">
                 <div class="field-group">
                     <label for="req-type">{{ t.custom_sub }}</label>
@@ -344,6 +362,16 @@
                 </div>
             </form>
             <div id="repair-result"></div>
+            {% else %}
+            <div class="alert-box">
+                <strong style="display:block; margin-bottom:0.4em;">{{ t.auth_order_required_title }}</strong>
+                <p style="margin-bottom:0.8em;">{{ t.auth_repair_required_desc }}</p>
+                <div style="display:flex; gap:0.8em; flex-wrap:wrap; align-items:center;">
+                    <a href="/login?next=/#custom-repair" class="button-solid" style="margin:0;">{{ t.auth_login_btn }}</a>
+                    <a href="/signup?next=/#custom-repair" class="button-outline-red">{{ t.auth_create_link }}</a>
+                </div>
+            </div>
+            {% endif %}
         </div>
     </div>
 </section>

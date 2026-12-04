@@ -43,6 +43,11 @@ def _client_ip(request: Request) -> str:
 def _check_rate_limit(bucket: dict[str, list[float]], key: str, limit: int, window_sec: int) -> bool:
     now = time.monotonic()
     with _RATE_LOCK:
+        # Prevent unbounded memory growth / OOM crash under IP-rotation floods
+        if len(bucket) > 1500:
+            stale = [k for k, ts_list in bucket.items() if not ts_list or (now - ts_list[-1]) > 900]
+            for k in stale:
+                del bucket[k]
         hits = [t for t in bucket.get(key, []) if (now - t) < window_sec]
         if len(hits) >= limit:
             bucket[key] = hits
@@ -272,9 +277,14 @@ def home_page(request: Request, kj_lang: Optional[str] = Cookie(default=None)):
     lang = get_lang(kj_lang)
     rates = db.get_rates()
     products = db.list_products(rates=rates)
+    is_logged_in = bool(getattr(request.state, "user", None))
     sp = whatsapp.seller_phone()
     for p in products:
-        p["wa_order_url"] = whatsapp.build_direct_product_order_url(p, lang, seller_ph=sp)
+        p["wa_order_url"] = (
+            whatsapp.build_direct_product_order_url(p, lang, seller_ph=sp)
+            if is_logged_in
+            else "/login?next=/#order-catalog"
+        )
     return templates.TemplateResponse(
         request,
         "index.html",
@@ -647,17 +657,25 @@ async def whatsapp_webhook_receive(request: Request, background_tasks: Backgroun
 
 
 @app.get("/api/products")
-def api_products(category: str = "all", metal: str = "all", q: str = "", lang: str = "en"):
+def api_products(request: Request, category: str = "all", metal: str = "all", q: str = "", lang: str = "en"):
     prods = db.list_products(category=category, metal=metal, query=q)
+    is_logged_in = bool(getattr(request.state, "user", None))
     sp = whatsapp.seller_phone()
     for p in prods:
-        p["wa_order_url"] = whatsapp.build_direct_product_order_url(p, "kn" if lang == "kn" else "en", seller_ph=sp)
-    return {"products": prods}
+        p["wa_order_url"] = (
+            whatsapp.build_direct_product_order_url(p, "kn" if lang == "kn" else "en", seller_ph=sp)
+            if is_logged_in
+            else "/login?next=/#order-catalog"
+        )
+    return {"products": prods, "is_logged_in": is_logged_in}
 
 
 @app.post("/api/orders")
-def api_create_order(payload: OrderCreateIn, request: Request = None, background_tasks: BackgroundTasks = None):
-    if request and not _check_rate_limit(_PUBLIC_HITS, "order:" + _client_ip(request), limit=12, window_sec=300):
+def api_create_order(payload: OrderCreateIn, request: Request, background_tasks: BackgroundTasks = None):
+    current_user = getattr(request.state, "user", None)
+    if not current_user:
+        raise HTTPException(status_code=401, detail="Please login or create a free account before placing an order.")
+    if not _check_rate_limit(_PUBLIC_HITS, "order:" + _client_ip(request), limit=8, window_sec=300):
         raise HTTPException(status_code=429, detail="Too many orders submitted. Please wait a few minutes.")
     if len(re.sub(r"\D", "", payload.phone)) < 10:
         raise HTTPException(status_code=400, detail="Enter a valid 10-digit mobile number.")
@@ -707,8 +725,11 @@ def api_create_order(payload: OrderCreateIn, request: Request = None, background
 
 
 @app.post("/api/custom-repairs")
-def api_create_custom_repair(payload: CustomRepairIn, request: Request = None, background_tasks: BackgroundTasks = None):
-    if request and not _check_rate_limit(_PUBLIC_HITS, "repair:" + _client_ip(request), limit=12, window_sec=300):
+def api_create_custom_repair(payload: CustomRepairIn, request: Request, background_tasks: BackgroundTasks = None):
+    current_user = getattr(request.state, "user", None)
+    if not current_user:
+        raise HTTPException(status_code=401, detail="Please login or create a free account before booking a repair or custom design.")
+    if not _check_rate_limit(_PUBLIC_HITS, "repair:" + _client_ip(request), limit=8, window_sec=300):
         raise HTTPException(status_code=429, detail="Too many requests submitted. Please wait a few minutes.")
     if len(re.sub(r"\D", "", payload.phone)) < 10:
         raise HTTPException(status_code=400, detail="Enter a valid 10-digit mobile number.")
@@ -872,6 +893,8 @@ def login_page(
     kj_lang: Optional[str] = Cookie(default=None),
 ):
     lang = "kn" if kj_lang == "kn" else "en"
+    if not _check_rate_limit(_PUBLIC_HITS, "auth_get:" + _client_ip(request), limit=30, window_sec=60):
+        return HTMLResponse(_auth_msg("rate_limited", lang), status_code=429)
     if getattr(request.state, "user", None):
         return RedirectResponse(url=_safe_next_url(next), status_code=303)
     message = _auth_msg(msg, lang) if msg in ("password_updated", "account_created") else None
@@ -903,8 +926,13 @@ def login_submit(
     lang = "kn" if kj_lang == "kn" else "en"
     next_url = _safe_next_url(next)
     ip = _client_ip(request)
+    norm_id = (identifier or "").strip().lower()[:120]
 
-    if not _check_rate_limit(_LOGIN_FAILS, "u_login:" + ip, limit=12, window_sec=180):
+    if (
+        not _check_rate_limit(_PUBLIC_HITS, "global_auth", limit=25, window_sec=10)
+        or not _check_rate_limit(_LOGIN_FAILS, "u_login:" + ip, limit=5, window_sec=180)
+        or (norm_id and not _check_rate_limit(_LOGIN_FAILS, "u_login_id:" + norm_id, limit=6, window_sec=300))
+    ):
         return templates.TemplateResponse(
             request,
             "login.html",
@@ -958,6 +986,8 @@ def signup_page(
     kj_lang: Optional[str] = Cookie(default=None),
 ):
     lang = "kn" if kj_lang == "kn" else "en"
+    if not _check_rate_limit(_PUBLIC_HITS, "auth_get:" + _client_ip(request), limit=30, window_sec=60):
+        return HTMLResponse(_auth_msg("rate_limited", lang), status_code=429)
     if getattr(request.state, "user", None):
         return RedirectResponse(url=_safe_next_url(next), status_code=303)
     return templates.TemplateResponse(
@@ -997,7 +1027,10 @@ def signup_submit(
         "village_address": village_address,
     }
 
-    if not _check_rate_limit(_PUBLIC_HITS, "u_signup:" + _client_ip(request), limit=12, window_sec=300):
+    if (
+        not _check_rate_limit(_PUBLIC_HITS, "global_auth", limit=25, window_sec=10)
+        or not _check_rate_limit(_PUBLIC_HITS, "u_signup:" + _client_ip(request), limit=5, window_sec=300)
+    ):
         return templates.TemplateResponse(
             request,
             "signup.html",
@@ -1071,6 +1104,8 @@ def user_logout(request: Request):
 @app.get("/forgot-password", response_class=HTMLResponse)
 def forgot_password_page(request: Request, kj_lang: Optional[str] = Cookie(default=None)):
     lang = "kn" if kj_lang == "kn" else "en"
+    if not _check_rate_limit(_PUBLIC_HITS, "auth_get:" + _client_ip(request), limit=30, window_sec=60):
+        return HTMLResponse(_auth_msg("rate_limited", lang), status_code=429)
     return templates.TemplateResponse(
         request,
         "forgot_password.html",
@@ -1111,7 +1146,7 @@ def forgot_password_submit(
             status_code=400,
         )
 
-    if not _check_rate_limit(_PUBLIC_HITS, "fp:" + _client_ip(request), limit=6, window_sec=300):
+    if not _check_rate_limit(_PUBLIC_HITS, "fp:" + _client_ip(request), limit=3, window_sec=600):
         return templates.TemplateResponse(
             request,
             "forgot_password.html",
