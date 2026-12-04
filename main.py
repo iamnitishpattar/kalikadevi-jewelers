@@ -159,7 +159,7 @@ def set_language(lang: str, next: str = "/"):
     return resp
 
 
-@app.get("/", response_class=HTMLResponse)
+@app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 def home_page(request: Request, kj_lang: Optional[str] = Cookie(default=None)):
     lang = get_lang(kj_lang)
     rates = db.get_rates()
@@ -379,7 +379,7 @@ def admin_update_repair_status(
     return RedirectResponse(url="/admin", status_code=303)
 
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
 def health_check():
     return {"status": "ok", "database": "postgresql" if db.IS_POSTGRES else "sqlite"}
 
