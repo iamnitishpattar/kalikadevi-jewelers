@@ -148,6 +148,12 @@ def _init_db_locked() -> None:
         r_cnt = cur.fetchone()[0]
         cur.execute("SELECT COUNT(*) FROM products")
         p_cnt = cur.fetchone()[0]
+        cur.execute("SELECT COUNT(*) FROM users")
+        cur.fetchone()
+        cur.execute("SELECT COUNT(*) FROM password_resets")
+        cur.fetchone()
+        cur.execute("SELECT COUNT(*) FROM email_otps")
+        cur.fetchone()
         if r_cnt > 0 and p_cnt > 0:
             conn.close()
             return
@@ -255,6 +261,38 @@ def _init_db_locked() -> None:
             step TEXT NOT NULL DEFAULT 'menu',
             data_json TEXT NOT NULL DEFAULT '{}',
             updated_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS users (
+            id {id_col},
+            full_name TEXT NOT NULL,
+            phone TEXT UNIQUE NOT NULL,
+            email TEXT UNIQUE,
+            village_address TEXT NOT NULL DEFAULT '',
+            password_hash TEXT NOT NULL,
+            email_verified INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS password_resets (
+            id {id_col},
+            user_id INTEGER NOT NULL,
+            token_hash TEXT UNIQUE NOT NULL,
+            expires_at INTEGER NOT NULL,
+            used INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS email_otps (
+            id {id_col},
+            email TEXT NOT NULL,
+            otp_hash TEXT NOT NULL,
+            expires_at INTEGER NOT NULL,
+            used INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
         )
         """,
     ]
@@ -853,5 +891,392 @@ def save_wa_session(phone: str, lang: str, step: str, data: dict) -> None:
     )
     conn.commit()
     conn.close()
+
+
+# ==============================================================================
+# Customer Authentication, Password Resets, Email OTPs & Account History
+# ==============================================================================
+import hashlib as _hashlib
+import hmac as _hmac
+import re as _re
+import secrets as _secrets
+
+
+def normalize_phone(raw: str) -> str:
+    """Normalize an Indian phone number string to 10 digits if valid, else return ''."""
+    digits = _re.sub(r"\D", "", raw or "")
+    if len(digits) == 12 and digits.startswith("91"):
+        digits = digits[2:]
+    elif len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    if len(digits) == 10:
+        return digits
+    return ""
+
+
+def normalize_email(raw: Optional[str]) -> Optional[str]:
+    """Normalize and validate an email address, returning None if empty."""
+    cleaned = (raw or "").strip().lower()
+    if not cleaned:
+        return None
+    if len(cleaned) > 180 or " " in cleaned or "@" not in cleaned:
+        return ""  # Sentinel for invalid non-empty email
+    local, _, domain = cleaned.partition("@")
+    if not local or "." not in domain or domain.startswith(".") or domain.endswith("."):
+        return ""
+    return cleaned
+
+
+def hash_password(password: str) -> str:
+    salt = _secrets.token_hex(16)
+    iterations = 120_000
+    dk = _hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), iterations)
+    return f"pbkdf2_sha256${iterations}${salt}${dk.hex()}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    try:
+        algo, iters_s, salt, expected_hex = stored_hash.split("$", 3)
+        if algo != "pbkdf2_sha256":
+            return False
+        dk = _hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), int(iters_s))
+        return _hmac.compare_digest(dk.hex(), expected_hex)
+    except Exception:
+        return False
+
+
+def _sanitize_user_row(row) -> Optional[dict]:
+    if not row:
+        return None
+    d = dict(row)
+    d.pop("password_hash", None)
+    return d
+
+
+def get_user_by_id(user_id: int) -> Optional[dict]:
+    init_db()
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    conn.close()
+    return _sanitize_user_row(row)
+
+
+def find_user_by_identifier(identifier: str, include_hash: bool = False) -> Optional[dict]:
+    """Look up user by normalized 10-digit mobile OR lowercased email."""
+    init_db()
+    raw = (identifier or "").strip()
+    if not raw:
+        return None
+    conn = get_conn()
+    row = None
+    if "@" in raw:
+        email = normalize_email(raw)
+        if email:
+            row = conn.execute("SELECT * FROM users WHERE LOWER(email) = ?", (email,)).fetchone()
+    else:
+        phone = normalize_phone(raw)
+        if phone:
+            row = conn.execute("SELECT * FROM users WHERE phone = ?", (phone,)).fetchone()
+    conn.close()
+    if not row:
+        return None
+    return dict(row) if include_hash else _sanitize_user_row(row)
+
+
+def authenticate_user(identifier: str, password: str) -> Optional[dict]:
+    user = find_user_by_identifier(identifier, include_hash=True)
+    if not user:
+        return None
+    if not verify_password(password or "", user.get("password_hash", "")):
+        return None
+    user.pop("password_hash", None)
+    return user
+
+
+def create_user(
+    full_name: str,
+    phone_raw: str,
+    email_raw: Optional[str],
+    village_address: str,
+    password: str,
+    email_verified: int = 0,
+) -> tuple[Optional[dict], Optional[str]]:
+    """Create a buyer account. Returns (user_dict, error_code) without raising on duplicates."""
+    init_db()
+    name = (full_name or "").strip()
+    if len(name) < 2:
+        return None, "invalid_name"
+    phone = normalize_phone(phone_raw)
+    if not phone:
+        return None, "invalid_phone"
+    email = normalize_email(email_raw)
+    if email == "":
+        return None, "invalid_email"
+    if not password or len(password) < 6:
+        return None, "weak_password"
+
+    pw_hash = hash_password(password)
+    conn = get_conn()
+    try:
+        existing_phone = conn.execute("SELECT id FROM users WHERE phone = ?", (phone,)).fetchone()
+        if existing_phone:
+            return None, "phone_exists"
+        if email:
+            existing_email = conn.execute("SELECT id FROM users WHERE LOWER(email) = ?", (email,)).fetchone()
+            if existing_email:
+                return None, "email_exists"
+
+        now = now_str()
+        if IS_POSTGRES:
+            cur = conn.execute(
+                """
+                INSERT INTO users (full_name, phone, email, village_address, password_hash, email_verified, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id
+                """,
+                (name, phone, email, (village_address or "").strip(), pw_hash, int(bool(email_verified)), now),
+            )
+            uid = cur.fetchone()[0]
+        else:
+            cur = conn.execute(
+                """
+                INSERT INTO users (full_name, phone, email, village_address, password_hash, email_verified, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (name, phone, email, (village_address or "").strip(), pw_hash, int(bool(email_verified)), now),
+            )
+            uid = cur.lastrowid
+        conn.commit()
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+        return _sanitize_user_row(row), None
+    except Exception as exc:
+        msg = str(exc).lower()
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        if "phone" in msg:
+            return None, "phone_exists"
+        if "email" in msg:
+            return None, "email_exists"
+        if "unique" in msg or "duplicate" in msg:
+            return None, "account_exists"
+        return None, "server_error"
+    finally:
+        conn.close()
+
+
+def update_user_profile(user_id: int, full_name: str, village_address: str, email_raw: Optional[str] = None) -> tuple[bool, Optional[str]]:
+    init_db()
+    name = (full_name or "").strip()
+    if len(name) < 2:
+        return False, "invalid_name"
+    email = normalize_email(email_raw)
+    if email == "":
+        return False, "invalid_email"
+    conn = get_conn()
+    try:
+        current = conn.execute("SELECT email, email_verified FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not current:
+            return False, "not_found"
+        new_verified = current["email_verified"]
+        if email != current["email"]:
+            if email:
+                dup = conn.execute(
+                    "SELECT id FROM users WHERE LOWER(email) = ? AND id != ?", (email, user_id)
+                ).fetchone()
+                if dup:
+                    return False, "email_exists"
+            new_verified = 0
+        conn.execute(
+            "UPDATE users SET full_name = ?, village_address = ?, email = ?, email_verified = ? WHERE id = ?",
+            (name, (village_address or "").strip(), email, int(bool(new_verified)), user_id),
+        )
+        conn.commit()
+        return True, None
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return False, "server_error"
+    finally:
+        conn.close()
+
+
+def mark_user_email_verified(email_raw: str) -> None:
+    email = normalize_email(email_raw)
+    if not email:
+        return
+    init_db()
+    conn = get_conn()
+    conn.execute("UPDATE users SET email_verified = 1 WHERE LOWER(email) = ?", (email,))
+    conn.commit()
+    conn.close()
+
+
+def create_password_reset(email_raw: str, ttl_seconds: int = 1800) -> tuple[Optional[dict], Optional[str]]:
+    """Create a 30-min reset token if a user with this email exists. Returns (user, raw_token)."""
+    email = normalize_email(email_raw)
+    if not email:
+        return None, None
+    init_db()
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM users WHERE LOWER(email) = ?", (email,)).fetchone()
+    if not row:
+        conn.close()
+        return None, None
+    user = _sanitize_user_row(row)
+    raw_token = _secrets.token_urlsafe(32)
+    token_hash = _hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    expires_at = int(time.time()) + ttl_seconds
+    # Invalidate older unused tokens for this user
+    conn.execute("UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0", (user["id"],))
+    conn.execute(
+        """
+        INSERT INTO password_resets (user_id, token_hash, expires_at, used, created_at)
+        VALUES (?, ?, ?, 0, ?)
+        """,
+        (user["id"], token_hash, expires_at, now_str()),
+    )
+    conn.commit()
+    conn.close()
+    return user, raw_token
+
+
+def is_reset_token_valid(raw_token: str) -> bool:
+    token = (raw_token or "").strip()
+    if not token or len(token) < 16:
+        return False
+    init_db()
+    token_hash = _hashlib.sha256(token.encode("utf-8")).hexdigest()
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT id, expires_at, used FROM password_resets WHERE token_hash = ?",
+        (token_hash,),
+    ).fetchone()
+    conn.close()
+    if not row:
+        return False
+    return int(row["used"]) == 0 and int(row["expires_at"]) > int(time.time())
+
+
+def verify_and_consume_reset_token(raw_token: str, new_password: str) -> tuple[bool, Optional[str]]:
+    """Verify reset token, update user's password, and mark token used."""
+    token = (raw_token or "").strip()
+    if not token or len(token) < 16:
+        return False, "invalid_token"
+    if not new_password or len(new_password) < 6:
+        return False, "weak_password"
+    init_db()
+    token_hash = _hashlib.sha256(token.encode("utf-8")).hexdigest()
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            "SELECT * FROM password_resets WHERE token_hash = ?",
+            (token_hash,),
+        ).fetchone()
+        if not row or int(row["used"]) != 0 or int(row["expires_at"]) <= int(time.time()):
+            return False, "invalid_or_expired_token"
+        new_hash = hash_password(new_password)
+        conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (new_hash, row["user_id"]))
+        conn.execute("UPDATE password_resets SET used = 1 WHERE user_id = ?", (row["user_id"],))
+        conn.commit()
+        return True, None
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return False, "server_error"
+    finally:
+        conn.close()
+
+
+def create_email_otp(email_raw: str, ttl_seconds: int = 900) -> Optional[str]:
+    email = normalize_email(email_raw)
+    if not email:
+        return None
+    init_db()
+    otp = f"{_secrets.randbelow(1000000):06d}"
+    otp_hash = _hashlib.sha256(f"{email}:{otp}".encode("utf-8")).hexdigest()
+    expires_at = int(time.time()) + ttl_seconds
+    conn = get_conn()
+    conn.execute("UPDATE email_otps SET used = 1 WHERE LOWER(email) = ? AND used = 0", (email,))
+    conn.execute(
+        """
+        INSERT INTO email_otps (email, otp_hash, expires_at, used, created_at)
+        VALUES (?, ?, ?, 0, ?)
+        """,
+        (email, otp_hash, expires_at, now_str()),
+    )
+    conn.commit()
+    conn.close()
+    return otp
+
+
+def verify_email_otp(email_raw: str, otp_raw: str) -> bool:
+    email = normalize_email(email_raw)
+    otp = _re.sub(r"\D", "", otp_raw or "")
+    if not email or len(otp) != 6:
+        return False
+    init_db()
+    otp_hash = _hashlib.sha256(f"{email}:{otp}".encode("utf-8")).hexdigest()
+    conn = get_conn()
+    row = conn.execute(
+        """
+        SELECT id, otp_hash, expires_at, used FROM email_otps
+        WHERE LOWER(email) = ? AND used = 0
+        ORDER BY id DESC LIMIT 1
+        """,
+        (email,),
+    ).fetchone()
+    if not row or int(row["expires_at"]) <= int(time.time()):
+        conn.close()
+        return False
+    if not _hmac.compare_digest(row["otp_hash"], otp_hash):
+        conn.close()
+        return False
+    conn.execute("UPDATE email_otps SET used = 1 WHERE id = ?", (row["id"],))
+    conn.execute("UPDATE users SET email_verified = 1 WHERE LOWER(email) = ?", (email,))
+    conn.commit()
+    conn.close()
+    return True
+
+
+def get_user_orders_and_repairs(phone_raw: str) -> dict:
+    """Fetch all ornament orders and repair/custom requests linked to the buyer's mobile."""
+    init_db()
+    norm = normalize_phone(phone_raw)
+    if not norm:
+        return {"orders": [], "repairs": []}
+    conn = get_conn()
+    order_rows = conn.execute(
+        "SELECT * FROM orders WHERE phone = ? OR phone LIKE ? ORDER BY id DESC LIMIT 100",
+        (norm, f"%{norm}"),
+    ).fetchall()
+    repair_rows = conn.execute(
+        "SELECT * FROM custom_repairs WHERE phone = ? OR phone LIKE ? ORDER BY id DESC LIMIT 100",
+        (norm, f"%{norm}"),
+    ).fetchall()
+    conn.close()
+
+    orders = []
+    for r in order_rows:
+        if normalize_phone(r["phone"]) != norm:
+            continue
+        d = dict(r)
+        try:
+            d["items"] = json.loads(d.get("items_json") or "[]")
+        except Exception:
+            d["items"] = []
+        orders.append(d)
+
+    repairs = []
+    for r in repair_rows:
+        if normalize_phone(r["phone"]) != norm:
+            continue
+        repairs.append(dict(r))
+
+    return {"orders": orders, "repairs": repairs}
 
 

@@ -234,15 +234,15 @@
             <form id="checkout-form" class="form-grid form-grid-2" style="margin-top: 1.2em;">
                 <div class="field-group">
                     <label for="co-name">{{ t.checkout_name }}</label>
-                    <input id="co-name" type="text" required>
+                    <input id="co-name" type="text" required value="{{ request.state.user.full_name if request.state.user else '' }}">
                 </div>
                 <div class="field-group">
                     <label for="co-phone">{{ t.checkout_phone }}</label>
-                    <input id="co-phone" type="tel" required placeholder="98XXXXXXXX">
+                    <input id="co-phone" type="tel" required placeholder="98XXXXXXXX" value="{{ request.state.user.phone if request.state.user else '' }}">
                 </div>
                 <div class="field-group" style="grid-column: 1 / -1;">
                     <label for="co-village">{{ t.checkout_village }}</label>
-                    <input id="co-village" type="text" required placeholder="Kokatnur / Sindagi / Village name">
+                    <input id="co-village" type="text" required placeholder="Kokatnur / Sindagi / Village name" value="{{ request.state.user.village_address if request.state.user else '' }}">
                 </div>
                 <div class="field-group">
                     <label for="co-payment">{{ t.checkout_payment }}</label>
@@ -308,15 +308,15 @@
                 </div>
                 <div class="field-group">
                     <label for="req-name">{{ t.checkout_name }}</label>
-                    <input id="req-name" type="text" required>
+                    <input id="req-name" type="text" required value="{{ request.state.user.full_name if request.state.user else '' }}">
                 </div>
                 <div class="field-group">
                     <label for="req-phone">{{ t.checkout_phone }}</label>
-                    <input id="req-phone" type="tel" required>
+                    <input id="req-phone" type="tel" required value="{{ request.state.user.phone if request.state.user else '' }}">
                 </div>
                 <div class="field-group">
                     <label for="req-village">{{ t.checkout_village }}</label>
-                    <input id="req-village" type="text" required>
+                    <input id="req-village" type="text" required value="{{ request.state.user.village_address if request.state.user else '' }}">
                 </div>
                 <div class="field-group">
                     <label for="req-ornament">{{ t.ornament_type_label }}</label>

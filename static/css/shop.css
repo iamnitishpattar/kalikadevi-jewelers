@@ -420,3 +420,85 @@ body.dark-mode .field-group textarea {
 .table-scroll {
   overflow-x: auto;
 }
+
+/* Auth & Account Pages */
+.auth-panel {
+  max-width: 34em;
+  margin: 0 auto 2em;
+}
+
+.password-wrap {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+}
+
+.password-wrap input {
+  padding-right: 4.8em !important;
+}
+
+.pw-toggle-btn {
+  position: absolute;
+  right: 0.35em;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: 1px solid rgba(250, 32, 68, 0.5);
+  color: var(--primary);
+  font-size: 0.65em;
+  padding: 0.3em 0.65em;
+  border-radius: 0.2em;
+  cursor: pointer;
+  line-height: 1.2;
+}
+
+body.dark-mode .pw-toggle-btn {
+  color: #fff;
+  border-color: rgba(250, 32, 68, 0.7);
+}
+
+.pw-toggle-btn:hover {
+  background: var(--primary);
+  color: #fff;
+}
+
+.auth-meta-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6em;
+  font-size: 0.75em;
+}
+
+.auth-link {
+  color: var(--primary) !important;
+  text-decoration: underline;
+  font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+}
+
+.alert-success {
+  border-color: #26a65b;
+  background: rgba(38, 166, 91, 0.14);
+}
+
+.verified-pill {
+  display: inline-block;
+  padding: 0.2em 0.6em;
+  font-size: 0.7em;
+  font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+  background: #1f8a4c;
+  color: #fff !important;
+  border-radius: 0.2em;
+}
+
+.unverified-pill {
+  display: inline-block;
+  padding: 0.2em 0.6em;
+  font-size: 0.7em;
+  font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+  background: #a35a00;
+  color: #fff !important;
+  border-radius: 0.2em;
+}

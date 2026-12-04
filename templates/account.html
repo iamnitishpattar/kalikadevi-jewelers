@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% block content %}
+<section id="hero" style="min-height: 21em; padding-bottom: 5.5em;">
+    <div aria-hidden="true" id="dark"></div>
+    <div class="container hero-content">
+        <div class="heroText">
+            <h1 id="home-h">{{ user.full_name }}</h1>
+            <h2>{{ user.phone }}{% if user.email %} • {{ user.email }}{% endif %}</h2>
+        </div>
+    </div>
+    <div aria-hidden="true" class="white-clip"></div>
+    <div aria-hidden="true" class="red-clip"></div>
+</section>
+
+<section class="standard" style="padding-top: 2em;">
+    <div class="container">
+        {% if message %}
+        <div class="alert-box alert-success" role="status" style="margin-bottom: 1em;">{{ message }}</div>
+        {% endif %}
+        {% if error %}
+        <div class="alert-box" role="alert" style="margin-bottom: 1em;">{{ error }}</div>
+        {% endif %}
+
+        <div class="panel-box">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.8em; margin-bottom:1em;">
+                <div>
+                    <span class="sub">{{ t.auth_account_sub }}</span>
+                    <h2 style="margin-top:0.2em;">{{ t.auth_account_title }}</h2>
+                </div>
+                <div style="display:flex; gap:0.6em; align-items:center; flex-wrap:wrap;">
+                    <a href="/#order-catalog" class="button-solid">{{ t.hero_cta }}</a>
+                    <form method="post" action="/logout" style="margin:0;">
+                        <button type="submit" class="button-outline-red">{{ t.auth_logout_btn }}</button>
+                    </form>
+                </div>
+            </div>
+
+            <form method="post" action="/account/update" class="form-grid form-grid-2">
+                <div class="field-group">
+                    <label for="acc-name">{{ t.checkout_name }}</label>
+                    <input type="text" id="acc-name" name="full_name" value="{{ user.full_name }}" required>
+                </div>
+                <div class="field-group">
+                    <label for="acc-phone">{{ t.checkout_phone }}</label>
+                    <input type="text" id="acc-phone" value="{{ user.phone }}" disabled>
+                </div>
+                <div class="field-group">
+                    <label for="acc-email">
+                        {{ t.auth_email_label }}
+                        {% if user.email %}
+                            {% if user.email_verified %}
+                            <span class="verified-pill">{{ t.auth_verified_badge }}</span>
+                            {% else %}
+                            <span class="unverified-pill">{{ t.auth_unverified_badge }}</span>
+                            {% endif %}
+                        {% endif %}
+                    </label>
+                    <input type="email" id="acc-email" name="email" value="{{ user.email or '' }}" placeholder="{{ t.auth_email_ph }}">
+                </div>
+                <div class="field-group">
+                    <label for="acc-village">{{ t.checkout_village }}</label>
+                    <input type="text" id="acc-village" name="village_address" value="{{ user.village_address or '' }}">
+                </div>
+                <div style="grid-column: 1 / -1;">
+                    <button type="submit" class="button-outline-red">{{ 'Save Profile' if lang == 'en' else 'ಪ್ರೊಫೈಲ್ ಉಳಿಸಿ' }}</button>
+                </div>
+            </form>
+
+            {% if user.email and not user.email_verified %}
+            <div style="margin-top: 1.4em; padding-top: 1em; border-top: 1px solid rgba(250, 32, 68, 0.25);">
+                <div style="display:flex; gap:0.8em; flex-wrap:wrap; align-items:flex-end;">
+                    <form method="post" action="/account/send-otp" style="margin:0;">
+                        <button type="submit" class="button-outline-red">{{ t.auth_send_otp_btn }}</button>
+                    </form>
+                    <form method="post" action="/account/verify-otp" style="display:flex; gap:0.5em; align-items:flex-end; flex-wrap:wrap; margin:0;">
+                        <div class="field-group">
+                            <label for="otp-code">6-Digit Email OTP</label>
+                            <input type="text" id="otp-code" name="otp" maxlength="6" inputmode="numeric" placeholder="123456" style="width:9em;" required>
+                        </div>
+                        <button type="submit" class="button-solid">{{ t.auth_verify_otp_btn }}</button>
+                    </form>
+                </div>
+            </div>
+            {% endif %}
+        </div>
+
+        <div class="panel-box">
+            <h3>{{ t.auth_my_orders }} ({{ orders | length }})</h3>
+            {% if orders %}
+            <div class="table-scroll">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>Code</th>
+                            <th>Items</th>
+                            <th>Est. Total</th>
+                            <th>Status</th>
+                            <th>Date</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for o in orders %}
+                        <tr>
+                            <td><strong>{{ o.order_code }}</strong></td>
+                            <td>
+                                {% for it in o['items'] %}
+                                    <div>{{ it.name_kn if lang == 'kn' else it.name_en }} × {{ it.quantity }} ({{ it.weight_grams }}g)</div>
+                                {% endfor %}
+                            </td>
+                            <td>₹{{ "{:,.0f}".format(o.estimated_total or 0) }}</td>
+                            <td><span class="status-badge">{{ t.status_labels.get(o.status, o.status) }}</span></td>
+                            <td>{{ o.created_at }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p style="font-size:0.8em; opacity:0.8; margin-top:0.6em;">{{ t.cart_empty }}</p>
+            {% endif %}
+        </div>
+
+        <div class="panel-box">
+            <h3>{{ t.auth_my_repairs }} ({{ repairs | length }})</h3>
+            {% if repairs %}
+            <div class="table-scroll">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>Code</th>
+                            <th>Type / Ornament</th>
+                            <th>Metal / Weight</th>
+                            <th>Status</th>
+                            <th>Date</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for r in repairs %}
+                        <tr>
+                            <td><strong>{{ r.request_code }}</strong></td>
+                            <td>{{ r.request_type|title }} — {{ r.ornament_type }}</td>
+                            <td>{{ r.metal }}{% if r.approx_weight %} ({{ r.approx_weight }}g){% endif %}</td>
+                            <td><span class="status-badge">{{ t.status_labels.get(r.status, r.status) }}</span></td>
+                            <td>{{ r.created_at }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p style="font-size:0.8em; opacity:0.8; margin-top:0.6em;">{{ 'No repair or custom requests yet.' if lang == 'en' else 'ಇನ್ನೂ ಯಾವುದೇ ರಿಪೇರಿ ಅಥವಾ ಕಸ್ಟಮ್ ವಿನಂತಿಗಳಿಲ್ಲ.' }}</p>
+            {% endif %}
+        </div>
+    </div>
+</section>
+{% endblock %}

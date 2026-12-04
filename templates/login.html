@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block content %}
+<section id="hero" style="min-height: 21em; padding-bottom: 5.5em;">
+    <div aria-hidden="true" id="dark"></div>
+    <div class="container hero-content">
+        <div class="heroText">
+            <h1 id="home-h">{{ t.auth_login_title }}</h1>
+            <h2>{{ t.auth_login_desc }}</h2>
+        </div>
+    </div>
+    <div aria-hidden="true" class="white-clip"></div>
+    <div aria-hidden="true" class="red-clip"></div>
+</section>
+
+<section class="standard" style="padding-top: 2em;">
+    <div class="container">
+        <div class="panel-box auth-panel">
+            <span class="sub" style="display:block; margin-bottom:0.4em;">{{ t.auth_login_sub }}</span>
+
+            {% if error %}
+            <div class="alert-box" role="alert" style="margin-bottom: 1em;">{{ error }}</div>
+            {% endif %}
+            {% if message %}
+            <div class="alert-box alert-success" role="status" style="margin-bottom: 1em;">{{ message }}</div>
+            {% endif %}
+
+            <form method="post" action="/login" class="form-grid" novalidate>
+                <input type="hidden" name="next" value="{{ next_url or '/account' }}">
+
+                <div class="field-group">
+                    <label for="login-identifier">{{ t.auth_identifier_label }}</label>
+                    <input type="text" id="login-identifier" name="identifier" value="{{ identifier or '' }}"
+                           placeholder="{{ t.auth_identifier_ph }}" autocomplete="username" required>
+                </div>
+
+                <div class="field-group">
+                    <label for="login-password">{{ t.auth_password_label }}</label>
+                    <div class="password-wrap">
+                        <input type="password" id="login-password" name="password"
+                               placeholder="{{ t.auth_password_ph }}" autocomplete="current-password" required>
+                        <button type="button" class="pw-toggle-btn"
+                                data-target="login-password"
+                                data-show="{{ t.auth_show_pw }}"
+                                data-hide="{{ t.auth_hide_pw }}"
+                                aria-label="Toggle password visibility">{{ t.auth_show_pw }}</button>
+                    </div>
+                </div>
+
+                <div class="auth-meta-row">
+                    <a class="auth-link" href="/forgot-password">{{ t.auth_forgot_link }}</a>
+                </div>
+
+                <div>
+                    <button type="submit" class="button-solid" style="width:100%;">{{ t.auth_login_btn }}</button>
+                </div>
+            </form>
+
+            <div style="margin-top: 1.4em; padding-top: 1em; border-top: 1px solid rgba(250, 32, 68, 0.25); font-size: 0.78em;">
+                <p style="margin-bottom: 0.6em;">
+                    {{ t.auth_no_account }}
+                    <a class="auth-link" href="/signup?next={{ next_url or '/account' }}">{{ t.auth_create_link }}</a>
+                </p>
+                <p style="opacity: 0.82; font-size: 0.9em;">{{ t.auth_guest_note }}</p>
+            </div>
+        </div>
+    </div>
+</section>
+{% endblock %}

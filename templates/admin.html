@@ -269,7 +269,77 @@
             </div>
         </div>
 
-        <!-- 5. WHATSAPP DELIVERY LOGS -->
+        <!-- 5. FREE EMAIL SETTINGS (PASSWORD RESET & OTP) -->
+        <div class="panel-box" id="email-settings-box">
+            <h2>Free Real-Time Email (Password Reset Links &amp; OTP)</h2>
+            <p style="font-size:0.78em; margin:0.4em 0 0.8em;">
+                Status:
+                {% if email_configured %}
+                <span class="status-badge" style="background:#1c7c44;">Email Ready ({{ email_cfg.provider | upper }})</span>
+                {% else %}
+                <span class="status-badge">Not Configured — Add a free Brevo (300/day), Resend (100/day), or Gmail App Password</span>
+                {% endif %}
+            </p>
+            <p style="font-size:0.74em; opacity:0.85; margin-bottom:1em;">
+                <strong>Free Option 1 (Brevo):</strong> brevo.com &rarr; SMTP &amp; API &rarr; Generate API Key + verified sender email (300 free emails/day, ₹0).<br>
+                <strong>Free Option 2 (Gmail App Password):</strong> Google Account &rarr; 2-Step Verification &rarr; App Passwords &rarr; paste Gmail + 16-char App Password (500/day, ₹0).
+            </p>
+            <form method="post" action="/admin/email-settings" class="form-grid form-grid-2">
+                <div class="field-group">
+                    <label for="em-provider">Email Provider (₹0 Free Tier)</label>
+                    <select id="em-provider" name="email_provider">
+                        <option value="brevo" {{ 'selected' if email_cfg.provider == 'brevo' else '' }}>Brevo API (Free 300/day)</option>
+                        <option value="resend" {{ 'selected' if email_cfg.provider == 'resend' else '' }}>Resend API (Free 100/day)</option>
+                        <option value="gmail_smtp" {{ 'selected' if email_cfg.provider == 'gmail_smtp' else '' }}>Gmail App Password SMTP (Free 500/day)</option>
+                    </select>
+                </div>
+                <div class="field-group">
+                    <label for="em-from">Sender Email / Gmail Address</label>
+                    <input type="email" id="em-from" name="email_from" value="{{ email_cfg.from_email }}" placeholder="kalikadevijewelers@gmail.com">
+                </div>
+                <div class="field-group" style="grid-column: 1 / -1;">
+                    <label for="em-key">API Key or Gmail 16-char App Password</label>
+                    <input type="password" id="em-key" name="email_api_key"
+                           placeholder="{{ email_cfg.api_key_masked or 'Paste Brevo xkeysib-... / Resend re_... / Gmail App Password' }}"
+                           autocomplete="off">
+                </div>
+                <div style="grid-column: 1 / -1; display:flex; gap:0.8em; flex-wrap:wrap; align-items:center;">
+                    <button type="submit" class="button-solid">Save Email Credentials</button>
+                    <input type="email" id="em-test-to" placeholder="Test recipient email..." style="padding:0.55em 0.8em; font-size:0.78em; min-width:14em;">
+                    <button type="button" id="em-test-btn" class="button-outline-red">Send Test Email</button>
+                    <span id="em-test-result" style="font-size:0.78em;"></span>
+                </div>
+            </form>
+        </div>
+        <script>
+        (function() {
+            const btn = document.getElementById("em-test-btn");
+            if (!btn) return;
+            btn.addEventListener("click", async () => {
+                const toInput = document.getElementById("em-test-to");
+                const out = document.getElementById("em-test-result");
+                const toVal = (toInput ? toInput.value.trim() : "");
+                if (!toVal || !toVal.includes("@")) {
+                    out.textContent = "Enter a valid test recipient email first.";
+                    return;
+                }
+                out.textContent = "Sending...";
+                try {
+                    const res = await fetch("/api/admin/email-test", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ to_email: toVal })
+                    });
+                    const data = await res.json();
+                    out.textContent = data.ok ? ("Success: " + (data.detail || "Sent")) : ("Failed: " + (data.detail || "Check settings"));
+                } catch (err) {
+                    out.textContent = "Network error while sending test email.";
+                }
+            });
+        })();
+        </script>
+
+        <!-- 6. WHATSAPP DELIVERY LOGS -->
         <div class="panel-box">
             <h2>Recent WhatsApp Notification Logs ({{ wa_logs|length }})</h2>
             <div class="table-scroll">

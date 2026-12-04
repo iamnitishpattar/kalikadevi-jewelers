@@ -11,7 +11,7 @@ import urllib.request
 from pathlib import Path
 from typing import Optional
 
-from fastapi import BackgroundTasks, Cookie, FastAPI, Form, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Body, Cookie, FastAPI, Form, HTTPException, Query, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -22,6 +22,7 @@ import db
 import whatsapp
 from translations import CATEGORIES, TRANSLATIONS
 
+import mailer
 BASE_DIR = Path(__file__).resolve().parent
 ADMIN_PIN = os.environ.get("KALIKADEVI_ADMIN_PIN", "9980")
 SESSION_SECRET = os.environ.get("KALIKADEVI_SESSION_SECRET") or hashlib.sha256(
@@ -346,6 +347,14 @@ def admin_page(
         "verify_token": wa_cfg["verify_token"],
         "seller_phone": wa_cfg["seller_phone"],
     }
+    raw_email_cfg = mailer.get_email_config()
+    raw_ekey = raw_email_cfg.get("api_key", "")
+    safe_email_cfg = {
+        "provider": raw_email_cfg.get("provider", "brevo"),
+        "from_email": raw_email_cfg.get("from_email", ""),
+        "api_key_masked": ("••••••••" + raw_ekey[-4:]) if len(raw_ekey) > 6 else ("••••••" if raw_ekey else ""),
+    }
+
     return templates.TemplateResponse(
         request,
         "admin.html",
@@ -361,6 +370,8 @@ def admin_page(
             "wa_configured": whatsapp.is_cloud_api_configured(),
             "wa_cfg": safe_wa_cfg,
             "wa_logs": wa_logs,
+            "email_configured": mailer.is_email_configured(),
+            "email_cfg": safe_email_cfg,
             "active_page": "admin",
         },
     )
@@ -746,3 +757,625 @@ def api_track(q: str = ""):
     if not q.strip():
         return {"orders": [], "repairs": []}
     return db.track_by_query(q)
+
+
+# ==============================================================================
+# Customer Auth (Signup / Mobile-or-Email Login / Password Reset Link / Account)
+# ==============================================================================
+def _sign_user_session(user_id: int) -> str:
+    payload = f"u:{int(user_id)}:{int(time.time())}"
+    sig = hmac.new(SESSION_SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    return f"{payload}.{sig}"
+
+
+def _verify_user_session(token: Optional[str]) -> Optional[int]:
+    if not token or "." not in token:
+        return None
+    try:
+        payload, sig = token.rsplit(".", 1)
+        expected = hmac.new(SESSION_SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            return None
+        prefix, uid_s, ts_s = payload.split(":", 2)
+        if prefix != "u":
+            return None
+        if int(time.time()) - int(ts_s) > 2592000:  # 30 days
+            return None
+        return int(uid_s)
+    except Exception:
+        return None
+
+
+def _get_current_user(request: Request) -> Optional[dict]:
+    uid = _verify_user_session(request.cookies.get("kj_user"))
+    if not uid:
+        return None
+    try:
+        return db.get_user_by_id(uid)
+    except Exception:
+        return None
+
+
+@app.middleware("http")
+async def attach_buyer_session(request: Request, call_next):
+    request.state.user = _get_current_user(request)
+    return await call_next(request)
+
+
+def _safe_next_url(raw: str, default: str = "/account") -> str:
+    val = (raw or "").strip()
+    if val.startswith("/") and not val.startswith("//") and not val.startswith("/\\"):
+        return val
+    return default
+
+
+def _external_base_url(request: Request) -> str:
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    if host:
+        return f"{proto.split(',')[0].strip()}://{host.split(',')[0].strip()}"
+    return str(request.base_url).rstrip("/")
+
+
+def _auth_msg(code: str, lang: str) -> str:
+    en_map = {
+        "invalid_name": "Please enter your full name (at least 2 characters).",
+        "invalid_phone": "Please enter a valid 10-digit Indian mobile number.",
+        "invalid_email": "Please enter a valid email address (or leave it blank).",
+        "weak_password": "Password must be at least 6 characters long.",
+        "password_mismatch": "Passwords do not match. Please check both fields.",
+        "phone_exists": "This mobile number already has an account. Please login instead.",
+        "email_exists": "This email is already linked to another account. Please login instead.",
+        "account_exists": "An account with these details already exists.",
+        "invalid_credentials": "Incorrect mobile/email or password. Please try again.",
+        "rate_limited": "Too many attempts. Please wait 2 minutes and try again.",
+        "invalid_or_expired_token": "This password reset link is invalid or has expired (30 min limit). Request a new one below.",
+        "password_updated": "Your password has been updated! You can now login with your new password.",
+        "account_created": "Account created successfully! Welcome to Kalikadevi Jewelers.",
+        "profile_updated": "Profile saved successfully.",
+        "otp_sent": "A 6-digit verification OTP has been sent to your email. Check Spam/Promotions if not in Inbox.",
+        "otp_verified": "Your email address is now verified!",
+        "otp_invalid": "Invalid or expired 6-digit OTP. Please request a fresh OTP.",
+        "email_unconfigured": "Automatic email sending is not activated yet on the shop dashboard. Call +91 99800 84378 or ask owner to add free Brevo/Gmail key in /admin.",
+        "server_error": "Something went wrong. Please try again in a moment.",
+    }
+    kn_map = {
+        "invalid_name": "ದಯವಿಟ್ಟು ನಿಮ್ಮ ಪೂರ್ಣ ಹೆಸರನ್ನು ನಮೂದಿಸಿ (ಕನಿಷ್ಠ 2 ಅಕ್ಷರ).",
+        "invalid_phone": "ದಯವಿಟ್ಟು ಮಾನ್ಯವಾದ 10-ಅಂಕಿಯ ಮೊಬೈಲ್ ಸಂಖ್ಯೆಯನ್ನು ನಮೂದಿಸಿ.",
+        "invalid_email": "ದಯವಿಟ್ಟು ಮಾನ್ಯವಾದ ಇಮೇಲ್ ವಿಳಾಸ ನಮೂದಿಸಿ (ಅಥವಾ ಖಾಲಿ ಬಿಡಿ).",
+        "weak_password": "ಪಾಸ್‌ವರ್ಡ್ ಕನಿಷ್ಠ 6 ಅಕ್ಷರಗಳಷ್ಟು ಉದ್ದವಿರಬೇಕು.",
+        "password_mismatch": "ಎರಡೂ ಪಾಸ್‌ವರ್ಡ್‌ಗಳು ಹೊಂದಿಕೆಯಾಗುತ್ತಿಲ್ಲ.",
+        "phone_exists": "ಈ ಮೊಬೈಲ್ ಸಂಖ್ಯೆ ಈಗಾಗಲೇ ನೋಂದಾಯಿತವಾಗಿದೆ. ದಯವಿಟ್ಟು ಲಾಗಿನ್ ಆಗಿ.",
+        "email_exists": "ಈ ಇಮೇಲ್ ಈಗಾಗಲೇ ಮತ್ತೊಂದು ಖಾತೆಗೆ ಲಿಂಕ್ ಆಗಿದೆ. ದಯವಿಟ್ಟು ಲಾಗಿನ್ ಆಗಿ.",
+        "account_exists": "ಈ ವಿವರಗಳೊಂದಿಗೆ ಖಾತೆ ಈಗಾಗಲೇ ಇದೆ.",
+        "invalid_credentials": "ತಪ್ಪು ಮೊಬೈಲ್/ಇಮೇಲ್ ಅಥವಾ ಪಾಸ್‌ವರ್ಡ್. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+        "rate_limited": "ಹಲವು ಪ್ರಯತ್ನಗಳಾಗಿವೆ. ದಯವಿಟ್ಟು 2 ನಿಮಿಷ ಕಾಯಿರಿ.",
+        "invalid_or_expired_token": "ಈ ಪಾಸ್‌ವರ್ಡ್ ರಿಸೆಟ್ ಲಿಂಕ್ ಅಮಾನ್ಯವಾಗಿದೆ ಅಥವಾ ಅವಧಿ ಮುಗಿದಿದೆ (30 ನಿಮಿಷ). ಹೊಸ ಲಿಂಕ್ ಪಡೆಯಿರಿ.",
+        "password_updated": "ನಿಮ್ಮ ಪಾಸ್‌ವರ್ಡ್ ಯಶಸ್ವಿಯಾಗಿ ನವೀಕರಿಸಲಾಗಿದೆ! ಈಗ ಲಾಗಿನ್ ಆಗಿ.",
+        "account_created": "ನಿಮ್ಮ ಖಾತೆ ಯಶಸ್ವಿಯಾಗಿ ರಚಿಸಲಾಗಿದೆ!",
+        "profile_updated": "ನಿಮ್ಮ ಪ್ರೊಫೈಲ್ ಉಳಿಸಲಾಗಿದೆ.",
+        "otp_sent": "6-ಅಂಕಿಯ OTP ಅನ್ನು ನಿಮ್ಮ ಇಮೇಲ್‌ಗೆ ಕಳುಹಿಸಲಾಗಿದೆ.",
+        "otp_verified": "ನಿಮ್ಮ ಇಮೇಲ್ ಯಶಸ್ವಿಯಾಗಿ ಪರಿಶೀಲಿಸಲಾಗಿದೆ!",
+        "otp_invalid": "ತಪ್ಪಾದ ಅಥವಾ ಅವಧಿ ಮುಗಿದ OTP. ದಯವಿಟ್ಟು ಹೊಸ OTP ಕಳುಹಿಸಿ.",
+        "email_unconfigured": "ಸ್ವಯಂಚಾಲಿತ ಇಮೇಲ್ ಸೇವೆ ಇನ್ನೂ ಸಕ್ರಿಯಗೊಂಡಿಲ್ಲ. ಸಹಾಯಕ್ಕಾಗಿ +91 99800 84378 ಗೆ ಕರೆ ಮಾಡಿ.",
+        "server_error": "ಕ್ಷಮಿಸಿ, ತಾತ್ಕಾಲಿಕ ದೋಷ ಉಂಟಾಗಿದೆ. ದಯವಿಟ್ಟು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+    }
+    tbl = kn_map if lang == "kn" else en_map
+    return tbl.get(code, tbl["server_error"])
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page(
+    request: Request,
+    next: str = "/account",
+    msg: str = "",
+    kj_lang: Optional[str] = Cookie(default=None),
+):
+    lang = "kn" if kj_lang == "kn" else "en"
+    if getattr(request.state, "user", None):
+        return RedirectResponse(url=_safe_next_url(next), status_code=303)
+    message = _auth_msg(msg, lang) if msg in ("password_updated", "account_created") else None
+    return templates.TemplateResponse(
+        request,
+        "login.html",
+        {
+            "lang": lang,
+            "t": TRANSLATIONS[lang],
+            "categories": CATEGORIES,
+            "next_url": _safe_next_url(next),
+            "identifier": "",
+            "error": None,
+            "message": message,
+            "active_page": "login",
+        },
+    )
+
+
+@app.post("/login", response_class=HTMLResponse)
+def login_submit(
+    request: Request,
+    identifier: str = Form(default=""),
+    password: str = Form(default=""),
+    next: str = Form(default="/account"),
+    kj_lang: Optional[str] = Cookie(default=None),
+):
+    _verify_same_origin(request)
+    lang = "kn" if kj_lang == "kn" else "en"
+    next_url = _safe_next_url(next)
+    ip = _client_ip(request)
+
+    if not _check_rate_limit(_LOGIN_FAILS, "u_login:" + ip, limit=12, window_sec=180):
+        return templates.TemplateResponse(
+            request,
+            "login.html",
+            {
+                "lang": lang,
+                "t": TRANSLATIONS[lang],
+                "categories": CATEGORIES,
+                "next_url": next_url,
+                "identifier": identifier,
+                "error": _auth_msg("rate_limited", lang),
+                "message": None,
+                "active_page": "login",
+            },
+            status_code=429,
+        )
+
+    user = db.authenticate_user(identifier, password)
+    if not user:
+        return templates.TemplateResponse(
+            request,
+            "login.html",
+            {
+                "lang": lang,
+                "t": TRANSLATIONS[lang],
+                "categories": CATEGORIES,
+                "next_url": next_url,
+                "identifier": identifier,
+                "error": _auth_msg("invalid_credentials", lang),
+                "message": None,
+                "active_page": "login",
+            },
+            status_code=401,
+        )
+
+    resp = RedirectResponse(url=next_url, status_code=303)
+    resp.set_cookie(
+        "kj_user",
+        _sign_user_session(user["id"]),
+        httponly=True,
+        samesite="lax",
+        secure=_is_https(request),
+        max_age=2592000,
+    )
+    return resp
+
+
+@app.get("/signup", response_class=HTMLResponse)
+def signup_page(
+    request: Request,
+    next: str = "/account",
+    kj_lang: Optional[str] = Cookie(default=None),
+):
+    lang = "kn" if kj_lang == "kn" else "en"
+    if getattr(request.state, "user", None):
+        return RedirectResponse(url=_safe_next_url(next), status_code=303)
+    return templates.TemplateResponse(
+        request,
+        "signup.html",
+        {
+            "lang": lang,
+            "t": TRANSLATIONS[lang],
+            "categories": CATEGORIES,
+            "next_url": _safe_next_url(next),
+            "form_data": {},
+            "error": None,
+            "active_page": "login",
+        },
+    )
+
+
+@app.post("/signup", response_class=HTMLResponse)
+def signup_submit(
+    request: Request,
+    full_name: str = Form(default=""),
+    phone: str = Form(default=""),
+    email: str = Form(default=""),
+    village_address: str = Form(default=""),
+    password: str = Form(default=""),
+    confirm_password: str = Form(default=""),
+    next: str = Form(default="/account"),
+    kj_lang: Optional[str] = Cookie(default=None),
+):
+    _verify_same_origin(request)
+    lang = "kn" if kj_lang == "kn" else "en"
+    next_url = _safe_next_url(next)
+    form_data = {
+        "full_name": full_name,
+        "phone": phone,
+        "email": email,
+        "village_address": village_address,
+    }
+
+    if not _check_rate_limit(_PUBLIC_HITS, "u_signup:" + _client_ip(request), limit=12, window_sec=300):
+        return templates.TemplateResponse(
+            request,
+            "signup.html",
+            {
+                "lang": lang,
+                "t": TRANSLATIONS[lang],
+                "categories": CATEGORIES,
+                "next_url": next_url,
+                "form_data": form_data,
+                "error": _auth_msg("rate_limited", lang),
+                "active_page": "login",
+            },
+            status_code=429,
+        )
+
+    if password != confirm_password:
+        return templates.TemplateResponse(
+            request,
+            "signup.html",
+            {
+                "lang": lang,
+                "t": TRANSLATIONS[lang],
+                "categories": CATEGORIES,
+                "next_url": next_url,
+                "form_data": form_data,
+                "error": _auth_msg("password_mismatch", lang),
+                "active_page": "login",
+            },
+            status_code=400,
+        )
+
+    user, err_code = db.create_user(full_name, phone, email, village_address, password)
+    if err_code or not user:
+        return templates.TemplateResponse(
+            request,
+            "signup.html",
+            {
+                "lang": lang,
+                "t": TRANSLATIONS[lang],
+                "categories": CATEGORIES,
+                "next_url": next_url,
+                "form_data": form_data,
+                "error": _auth_msg(err_code or "server_error", lang),
+                "active_page": "login",
+            },
+            status_code=400,
+        )
+
+    target = "/account?msg=account_created" if next_url == "/account" else next_url
+    resp = RedirectResponse(url=target, status_code=303)
+    resp.set_cookie(
+        "kj_user",
+        _sign_user_session(user["id"]),
+        httponly=True,
+        samesite="lax",
+        secure=_is_https(request),
+        max_age=2592000,
+    )
+    return resp
+
+
+@app.api_route("/logout", methods=["GET", "POST"])
+def user_logout(request: Request):
+    if request.method == "POST":
+        _verify_same_origin(request)
+    resp = RedirectResponse(url="/login", status_code=303)
+    resp.delete_cookie("kj_user")
+    return resp
+
+
+@app.get("/forgot-password", response_class=HTMLResponse)
+def forgot_password_page(request: Request, kj_lang: Optional[str] = Cookie(default=None)):
+    lang = "kn" if kj_lang == "kn" else "en"
+    return templates.TemplateResponse(
+        request,
+        "forgot_password.html",
+        {
+            "lang": lang,
+            "t": TRANSLATIONS[lang],
+            "categories": CATEGORIES,
+            "email": "",
+            "error": None,
+            "message": None,
+            "active_page": "login",
+        },
+    )
+
+
+@app.post("/forgot-password", response_class=HTMLResponse)
+def forgot_password_submit(
+    request: Request,
+    email: str = Form(default=""),
+    kj_lang: Optional[str] = Cookie(default=None),
+):
+    _verify_same_origin(request)
+    lang = "kn" if kj_lang == "kn" else "en"
+    cleaned = db.normalize_email(email)
+    if not cleaned:
+        return templates.TemplateResponse(
+            request,
+            "forgot_password.html",
+            {
+                "lang": lang,
+                "t": TRANSLATIONS[lang],
+                "categories": CATEGORIES,
+                "email": email,
+                "error": _auth_msg("invalid_email", lang),
+                "message": None,
+                "active_page": "login",
+            },
+            status_code=400,
+        )
+
+    if not _check_rate_limit(_PUBLIC_HITS, "fp:" + _client_ip(request), limit=6, window_sec=300):
+        return templates.TemplateResponse(
+            request,
+            "forgot_password.html",
+            {
+                "lang": lang,
+                "t": TRANSLATIONS[lang],
+                "categories": CATEGORIES,
+                "email": email,
+                "error": _auth_msg("rate_limited", lang),
+                "message": None,
+                "active_page": "login",
+            },
+            status_code=429,
+        )
+
+    if not mailer.is_email_configured():
+        return templates.TemplateResponse(
+            request,
+            "forgot_password.html",
+            {
+                "lang": lang,
+                "t": TRANSLATIONS[lang],
+                "categories": CATEGORIES,
+                "email": cleaned,
+                "error": _auth_msg("email_unconfigured", lang),
+                "message": None,
+                "active_page": "login",
+            },
+        )
+
+    user, raw_token = db.create_password_reset(cleaned)
+    if user and raw_token:
+        reset_url = f"{_external_base_url(request)}/reset-password?token={raw_token}"
+        mailer.send_password_reset_email(user["email"], user["full_name"], reset_url, lang)
+
+    ok_msg = (
+        "ಈ ಇಮೇಲ್ ನೋಂದಾಯಿತವಾಗಿದ್ದರೆ, ಪಾಸ್‌ವರ್ಡ್ ಮರುಹೊಂದಿಸುವ ಲಿಂಕ್ ಅನ್ನು ನಿಮ್ಮ ಇನ್‌ಬಾಕ್ಸ್‌ಗೆ ಕಳುಹಿಸಲಾಗಿದೆ (Spam ಫೋಲ್ಡರ್ ಕೂಡ ನೋಡಿ)."
+        if lang == "kn"
+        else "If this email is registered, a password reset link has been sent to your inbox (please also check Spam/Promotions)."
+    )
+    return templates.TemplateResponse(
+        request,
+        "forgot_password.html",
+        {
+            "lang": lang,
+            "t": TRANSLATIONS[lang],
+            "categories": CATEGORIES,
+            "email": "",
+            "error": None,
+            "message": ok_msg,
+            "active_page": "login",
+        },
+    )
+
+
+@app.get("/reset-password", response_class=HTMLResponse)
+def reset_password_page(
+    request: Request,
+    token: str = "",
+    kj_lang: Optional[str] = Cookie(default=None),
+):
+    lang = "kn" if kj_lang == "kn" else "en"
+    valid = db.is_reset_token_valid(token)
+    return templates.TemplateResponse(
+        request,
+        "reset_password.html",
+        {
+            "lang": lang,
+            "t": TRANSLATIONS[lang],
+            "categories": CATEGORIES,
+            "token": token,
+            "valid_token": valid,
+            "error": None if valid else _auth_msg("invalid_or_expired_token", lang),
+            "active_page": "login",
+        },
+    )
+
+
+@app.post("/reset-password", response_class=HTMLResponse)
+def reset_password_submit(
+    request: Request,
+    token: str = Form(default=""),
+    password: str = Form(default=""),
+    confirm_password: str = Form(default=""),
+    kj_lang: Optional[str] = Cookie(default=None),
+):
+    _verify_same_origin(request)
+    lang = "kn" if kj_lang == "kn" else "en"
+    if not db.is_reset_token_valid(token):
+        return templates.TemplateResponse(
+            request,
+            "reset_password.html",
+            {
+                "lang": lang,
+                "t": TRANSLATIONS[lang],
+                "categories": CATEGORIES,
+                "token": token,
+                "valid_token": False,
+                "error": _auth_msg("invalid_or_expired_token", lang),
+                "active_page": "login",
+            },
+            status_code=400,
+        )
+
+    if password != confirm_password:
+        return templates.TemplateResponse(
+            request,
+            "reset_password.html",
+            {
+                "lang": lang,
+                "t": TRANSLATIONS[lang],
+                "categories": CATEGORIES,
+                "token": token,
+                "valid_token": True,
+                "error": _auth_msg("password_mismatch", lang),
+                "active_page": "login",
+            },
+            status_code=400,
+        )
+
+    ok, err_code = db.verify_and_consume_reset_token(token, password)
+    if not ok:
+        return templates.TemplateResponse(
+            request,
+            "reset_password.html",
+            {
+                "lang": lang,
+                "t": TRANSLATIONS[lang],
+                "categories": CATEGORIES,
+                "token": token,
+                "valid_token": err_code == "weak_password",
+                "error": _auth_msg(err_code or "invalid_or_expired_token", lang),
+                "active_page": "login",
+            },
+            status_code=400,
+        )
+
+    return RedirectResponse(url="/login?msg=password_updated", status_code=303)
+
+
+@app.get("/account", response_class=HTMLResponse)
+def account_page(
+    request: Request,
+    msg: str = "",
+    err: str = "",
+    kj_lang: Optional[str] = Cookie(default=None),
+):
+    lang = "kn" if kj_lang == "kn" else "en"
+    user = getattr(request.state, "user", None)
+    if not user:
+        return RedirectResponse(url="/login?next=/account", status_code=303)
+    history = db.get_user_orders_and_repairs(user["phone"])
+    valid_msgs = {"account_created", "profile_updated", "otp_sent", "otp_verified"}
+    valid_errs = {"invalid_name", "invalid_email", "email_exists", "otp_invalid", "email_unconfigured", "rate_limited", "server_error"}
+    return templates.TemplateResponse(
+        request,
+        "account.html",
+        {
+            "lang": lang,
+            "t": TRANSLATIONS[lang],
+            "categories": CATEGORIES,
+            "user": user,
+            "orders": history["orders"],
+            "repairs": history["repairs"],
+            "message": _auth_msg(msg, lang) if msg in valid_msgs else None,
+            "error": _auth_msg(err, lang) if err in valid_errs else None,
+            "active_page": "account",
+        },
+    )
+
+
+@app.post("/account/update")
+def account_update(
+    request: Request,
+    full_name: str = Form(default=""),
+    village_address: str = Form(default=""),
+    email: str = Form(default=""),
+):
+    _verify_same_origin(request)
+    user = getattr(request.state, "user", None)
+    if not user:
+        return RedirectResponse(url="/login?next=/account", status_code=303)
+    ok, err_code = db.update_user_profile(user["id"], full_name, village_address, email)
+    if not ok:
+        return RedirectResponse(url=f"/account?err={err_code or 'server_error'}", status_code=303)
+    return RedirectResponse(url="/account?msg=profile_updated", status_code=303)
+
+
+@app.post("/account/send-otp")
+def account_send_otp(request: Request, kj_lang: Optional[str] = Cookie(default=None)):
+    _verify_same_origin(request)
+    lang = "kn" if kj_lang == "kn" else "en"
+    user = getattr(request.state, "user", None)
+    if not user:
+        return RedirectResponse(url="/login?next=/account", status_code=303)
+    if not user.get("email"):
+        return RedirectResponse(url="/account?err=invalid_email", status_code=303)
+    if not _check_rate_limit(_PUBLIC_HITS, "otp:" + _client_ip(request), limit=6, window_sec=300):
+        return RedirectResponse(url="/account?err=rate_limited", status_code=303)
+    if not mailer.is_email_configured():
+        return RedirectResponse(url="/account?err=email_unconfigured", status_code=303)
+    otp = db.create_email_otp(user["email"])
+    if not otp:
+        return RedirectResponse(url="/account?err=server_error", status_code=303)
+    ok, _ = mailer.send_verification_otp_email(user["email"], user["full_name"], otp, lang)
+    return RedirectResponse(url="/account?msg=otp_sent" if ok else "/account?err=server_error", status_code=303)
+
+
+@app.post("/account/verify-otp")
+def account_verify_otp(request: Request, otp: str = Form(default="")):
+    _verify_same_origin(request)
+    user = getattr(request.state, "user", None)
+    if not user:
+        return RedirectResponse(url="/login?next=/account", status_code=303)
+    if not user.get("email"):
+        return RedirectResponse(url="/account?err=invalid_email", status_code=303)
+    if not _check_rate_limit(_PUBLIC_HITS, "otp_v:" + _client_ip(request), limit=10, window_sec=300):
+        return RedirectResponse(url="/account?err=rate_limited", status_code=303)
+    if db.verify_email_otp(user["email"], otp):
+        return RedirectResponse(url="/account?msg=otp_verified", status_code=303)
+    return RedirectResponse(url="/account?err=otp_invalid", status_code=303)
+
+
+@app.post("/admin/email-settings")
+def admin_save_email_settings(
+    request: Request,
+    kj_admin: Optional[str] = Cookie(default=None),
+    email_provider: str = Form(default="brevo"),
+    email_from: str = Form(default=""),
+    email_api_key: str = Form(default=""),
+):
+    _verify_same_origin(request)
+    if not _is_valid_admin_session(kj_admin):
+        return RedirectResponse(url="/admin", status_code=303)
+    provider = email_provider.strip().lower()
+    if provider not in ("brevo", "resend", "gmail_smtp"):
+        provider = "brevo"
+    db.set_setting("email_provider", provider)
+    db.set_setting("email_from", email_from.strip())
+    clean_key = email_api_key.strip()
+    if clean_key and not clean_key.startswith("••••"):
+        db.set_setting("email_api_key", clean_key)
+    return RedirectResponse(url="/admin#email-settings-box", status_code=303)
+
+
+@app.post("/api/admin/email-test")
+def admin_email_test(
+    request: Request,
+    payload: dict = Body(default={}),
+    kj_admin: Optional[str] = Cookie(default=None),
+):
+    _verify_same_origin(request)
+    if not _is_valid_admin_session(kj_admin):
+        raise HTTPException(status_code=403, detail="Unauthorized")
+    to_email = db.normalize_email((payload or {}).get("to_email"))
+    if not to_email:
+        return JSONResponse({"ok": False, "detail": "Invalid recipient email."})
+    ok, detail = mailer.send_email(
+        to_email,
+        "Kalikadevi Jewelers - Email Setup Test",
+        mailer._branded_email_shell(
+            "Email Setup Test Successful",
+            "<p style='color:#e0e0e0;'>Your Kalikadevi Jewelers real-time email system is working for Password Resets and Email OTPs.</p>",
+        ),
+        "Your Kalikadevi Jewelers real-time email system is working for Password Resets and Email OTPs.",
+    )
+    return JSONResponse({"ok": ok, "detail": detail})

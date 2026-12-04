@@ -456,4 +456,15 @@
             runTrack(urlQ);
         }
     }
+
+    // Show / Hide Password toggle on auth & reset forms
+    document.querySelectorAll(".pw-toggle-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const target = document.getElementById(btn.dataset.target || "");
+            if (!target) return;
+            const isHidden = target.type === "password";
+            target.type = isHidden ? "text" : "password";
+            btn.textContent = isHidden ? (btn.dataset.hide || "Hide") : (btn.dataset.show || "Show");
+        });
+    });
 })();

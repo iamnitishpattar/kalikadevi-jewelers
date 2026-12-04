@@ -1,28 +1,34 @@
 <!DOCTYPE html>
 <html lang="{{ 'kn' if lang == 'kn' else 'en' }}">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ t.brand }} | Kokatnur, Sindagi, Vijaypura</title>
-    <meta name="description" content="Kalikadevi Jewelers - Traditional Goldsmiths, Gold & Silver Ornaments, Custom Jewellery & Repair in Kokatnur, Tq Sindagi, Dist Vijaypura 586115. Owner: Umesh Pattar.">
+    <meta name="description"
+        content="Kalikadevi Jewelers - Traditional Goldsmiths, Gold & Silver Ornaments, Custom Jewellery & Repair in Kokatnur, Tq Sindagi, Dist Vijaypura 586115. Owner: Umesh Pattar.">
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Kannada:wght@400;700&family=Roboto:wght@400;700&display=swap" rel="stylesheet">
+    <link
+        href="https://fonts.googleapis.com/css2?family=Noto+Sans+Kannada:wght@400;700&family=Roboto:wght@400;700&display=swap"
+        rel="stylesheet">
 
-    <link rel="stylesheet" href="/static/css/animations.css?v=20261204c">
-    <link rel="stylesheet" href="/static/css/root.css?v=20261204c">
-    <link rel="stylesheet" href="/static/css/local.css?v=20261204c">
-    <link rel="stylesheet" href="/static/css/grid.css?v=20261204c">
-    <link rel="stylesheet" href="/static/css/dark.css?v=20261204c">
-    <link rel="stylesheet" href="/static/css/shop.css?v=20261204c">
+    <link rel="stylesheet" href="/static/css/animations.css?v=20261204e">
+    <link rel="stylesheet" href="/static/css/root.css?v=20261204e">
+    <link rel="stylesheet" href="/static/css/local.css?v=20261204e">
+    <link rel="stylesheet" href="/static/css/grid.css?v=20261204e">
+    <link rel="stylesheet" href="/static/css/dark.css?v=20261204e">
+    <link rel="stylesheet" href="/static/css/shop.css?v=20261204e">
 </head>
+
 <body class="dark-mode">
     <a class="skip" href="#main">Skip to main content</a>
 
     <header>
         <div class="header-controls">
-            <a class="lang-toggle-btn" href="/set-lang/{{ 'en' if lang == 'kn' else 'kn' }}?next={{ request.url.path }}">
+            <a class="lang-toggle-btn"
+                href="/set-lang/{{ 'en' if lang == 'kn' else 'kn' }}?next={{ request.url.path }}">
                 {{ 'English' if lang == 'kn' else 'ಕನ್ನಡ' }}
             </a>
             <a class="cart-pill-btn" href="/#cart-section">
@@ -37,7 +43,8 @@
         <!-- Mobile Nav Strip -->
         <div class="mobile-wrapper">
             <div class="mobile-nav container">
-                <a href="/"><img id="mobile-logo" src="/static/images/logo.svg" alt="Kalikadevi Jewelers" height="44"></a>
+                <a href="/"><img id="mobile-logo" src="/static/images/logo.svg" alt="Kalikadevi Jewelers"
+                        height="44"></a>
             </div>
         </div>
 
@@ -49,13 +56,19 @@
             </button>
             <div class="navbar-menu" id="navbar-menu">
                 <div id="side-menu" class="side-nav">
-                    <a class="logo" href="/"><img src="/static/images/logo.svg" alt="Kalikadevi Jewelers" width="290" height="65"></a>
+                    <a class="logo" href="/"><img src="/static/images/logo.svg" alt="Kalikadevi Jewelers" width="290"
+                            height="65"></a>
                     <ul id="on-top" class="navbar-links">
-                        <li class="nav-li hover-link"><a class="{{ 'active-menu' if active_page == 'home' else '' }}" href="/">{{ t.nav_home }}</a></li>
-                        <li class="nav-li hover-link"><a href="/#about">{{ t.nav_about }}</a></li>
+                        <li class="nav-li hover-link"><a class="{{ 'active-menu' if active_page == 'home' else '' }}"
+                                href="/">{{ t.nav_home }}</a></li>
                         <li class="nav-li hover-link"><a href="/#services">{{ t.nav_services }}</a></li>
                         <li class="nav-li hover-link"><a href="/#order-catalog">{{ t.nav_order }}</a></li>
                         <li class="nav-li hover-link"><a class="{{ 'active-menu' if active_page == 'track' else '' }}" href="/track">{{ t.nav_track }}</a></li>
+                        {% if request.state.user %}
+                        <li class="nav-li hover-link"><a class="{{ 'active-menu' if active_page == 'account' else '' }}" href="/account">{{ t.nav_account }}</a></li>
+                        {% else %}
+                        <li class="nav-li hover-link"><a class="{{ 'active-menu' if active_page == 'login' else '' }}" href="/login">{{ t.nav_login }}</a></li>
+                        {% endif %}
                         <li class="nav-li hover-link"><a class="{{ 'active-menu' if active_page == 'admin' else '' }}" href="/admin">{{ t.nav_admin }}</a></li>
                         <li class="nav-li"><a class="contact-button" href="/#custom-repair">{{ t.nav_contact }}</a></li>
                     </ul>
@@ -85,7 +98,8 @@
                     <h2>{{ t.footer_contact }}</h2>
                     <a class="email" href="tel:+919980084378">+91 99800 84378</a>
                     <p>{{ t.quality_sig }} — {{ t.quality_role }}</p>
-                    <p><a style="color: #fa2044; text-decoration: underline;" href="https://wa.me/919980084378" target="_blank" rel="noopener">WhatsApp: 9980084378</a></p>
+                    <p><a style="color: #fa2044; text-decoration: underline;" href="https://wa.me/919980084378"
+                            target="_blank" rel="noopener">WhatsApp: 9980084378</a></p>
                 </div>
                 <div class="item">
                     <h2>{{ t.footer_location }}</h2>
@@ -111,7 +125,8 @@
         window.T = {{ t | tojson }};
         window.CATEGORIES = {{ categories | tojson }};
     </script>
-    <script defer src="/static/js/app.js?v=20261204c"></script>
+    <script defer src="/static/js/app.js?v=20261204e"></script>
     {% block scripts %}{% endblock %}
 </body>
+
 </html>
