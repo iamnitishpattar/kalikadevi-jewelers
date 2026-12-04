@@ -379,6 +379,11 @@ def admin_update_repair_status(
     return RedirectResponse(url="/admin", status_code=303)
 
 
+@app.get("/health")
+def health_check():
+    return {"status": "ok", "database": "postgresql" if db.IS_POSTGRES else "sqlite"}
+
+
 # --- JSON REST APIs ---
 @app.get("/api/rates")
 def api_rates():

@@ -1,14 +1,100 @@
 import json
 import os
 import sqlite3
+import ssl
+import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "kalikadevi.db"
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+IS_POSTGRES = DATABASE_URL.startswith("postgres://") or DATABASE_URL.startswith("postgresql://")
 
 
-def get_conn() -> sqlite3.Connection:
+class RowDict(dict):
+    """Dictionary row that also supports positional indexing like sqlite3.Row."""
+
+    def __init__(self, cols, vals):
+        super().__init__(zip(cols, vals))
+        self._vals = list(vals)
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return self._vals[key]
+        return super().__getitem__(key)
+
+
+class PgCursorWrapper:
+    def __init__(self, cur):
+        self._cur = cur
+
+    def execute(self, sql: str, params=()):
+        pg_sql = sql.replace("?", "%s")
+        self._cur.execute(pg_sql, tuple(params) if params else ())
+        return self
+
+    def executemany(self, sql: str, seq):
+        pg_sql = sql.replace("?", "%s")
+        self._cur.executemany(pg_sql, [tuple(p) for p in seq])
+        return self
+
+    def fetchone(self):
+        row = self._cur.fetchone()
+        if row is None:
+            return None
+        cols = [d[0] for d in self._cur.description]
+        return RowDict(cols, row)
+
+    def fetchall(self):
+        rows = self._cur.fetchall()
+        if not rows:
+            return []
+        cols = [d[0] for d in self._cur.description]
+        return [RowDict(cols, r) for r in rows]
+
+
+class PgConnWrapper:
+    def __init__(self, conn):
+        self._conn = conn
+
+    def cursor(self):
+        return PgCursorWrapper(self._conn.cursor())
+
+    def execute(self, sql: str, params=()):
+        cur = self.cursor()
+        cur.execute(sql, params)
+        return cur
+
+    def executemany(self, sql: str, seq):
+        cur = self.cursor()
+        cur.executemany(sql, seq)
+        return cur
+
+    def commit(self):
+        self._conn.commit()
+
+    def close(self):
+        self._conn.close()
+
+
+def get_conn():
+    if IS_POSTGRES:
+        import pg8000.dbapi
+
+        u = urllib.parse.urlparse(DATABASE_URL)
+        qs = urllib.parse.parse_qs(u.query)
+        use_ssl = qs.get("sslmode", [""])[0] in ("require", "verify-ca", "verify-full") or u.hostname not in ("localhost", "127.0.0.1")
+        ssl_ctx = ssl.create_default_context() if use_ssl else None
+        conn = pg8000.dbapi.connect(
+            user=urllib.parse.unquote(u.username or ""),
+            password=urllib.parse.unquote(u.password or ""),
+            host=u.hostname or "localhost",
+            port=u.port or 5432,
+            database=u.path.lstrip("/"),
+            ssl_context=ssl_ctx,
+        )
+        return PgConnWrapper(conn)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
@@ -21,8 +107,9 @@ def now_str() -> str:
 def init_db() -> None:
     conn = get_conn()
     cur = conn.cursor()
+    id_col = "SERIAL PRIMARY KEY" if IS_POSTGRES else "INTEGER PRIMARY KEY AUTOINCREMENT"
 
-    cur.executescript(
+    statements = [
         """
         CREATE TABLE IF NOT EXISTS rates (
             id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -33,10 +120,11 @@ def init_db() -> None:
             source TEXT NOT NULL,
             is_manual_override INTEGER NOT NULL DEFAULT 0,
             updated_at TEXT NOT NULL
-        );
-
+        )
+        """,
+        f"""
         CREATE TABLE IF NOT EXISTS products (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id {id_col},
             slug TEXT UNIQUE NOT NULL,
             category TEXT NOT NULL,
             metal TEXT NOT NULL,
@@ -50,10 +138,11 @@ def init_db() -> None:
             in_stock INTEGER NOT NULL DEFAULT 1,
             featured INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL
-        );
-
+        )
+        """,
+        f"""
         CREATE TABLE IF NOT EXISTS orders (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id {id_col},
             order_code TEXT UNIQUE NOT NULL,
             customer_name TEXT NOT NULL,
             phone TEXT NOT NULL,
@@ -70,10 +159,11 @@ def init_db() -> None:
             status TEXT NOT NULL DEFAULT 'pending',
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
-        );
-
+        )
+        """,
+        f"""
         CREATE TABLE IF NOT EXISTS custom_repairs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id {id_col},
             request_code TEXT UNIQUE NOT NULL,
             request_type TEXT NOT NULL,
             customer_name TEXT NOT NULL,
@@ -86,10 +176,11 @@ def init_db() -> None:
             description TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'pending',
             created_at TEXT NOT NULL
-        );
-
+        )
+        """,
+        f"""
         CREATE TABLE IF NOT EXISTS whatsapp_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id {id_col},
             ref_code TEXT NOT NULL,
             recipient_role TEXT NOT NULL,
             phone TEXT NOT NULL,
@@ -97,22 +188,26 @@ def init_db() -> None:
             status TEXT NOT NULL,
             detail TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL
-        );
-
+        )
+        """,
+        """
         CREATE TABLE IF NOT EXISTS settings (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
-        );
-
+        )
+        """,
+        """
         CREATE TABLE IF NOT EXISTS wa_sessions (
             phone TEXT PRIMARY KEY,
             lang TEXT NOT NULL DEFAULT 'en',
             step TEXT NOT NULL DEFAULT 'menu',
             data_json TEXT NOT NULL DEFAULT '{}',
             updated_at TEXT NOT NULL
-        );
-        """
-    )
+        )
+        """,
+    ]
+    for stmt in statements:
+        cur.execute(stmt)
 
     # Seed initial rates if missing
     cur.execute("SELECT COUNT(*) FROM rates WHERE id = 1")
@@ -120,7 +215,7 @@ def init_db() -> None:
         cur.execute(
             """
             INSERT INTO rates (id, gold_24k_10g, gold_22k_10g, gold_18k_10g, silver_1kg, source, is_manual_override, updated_at)
-            VALUES (1, 78500, 72000, 58900, 94000, 'Kokatnur Shop Reference Rate', 0, ?)
+            VALUES (1, 128240, 117550, 96180, 175000, 'Karnataka Live Bullion (Excl. 3% GST)', 0, ?)
             """,
             (now_str(),),
         )

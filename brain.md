@@ -104,3 +104,11 @@
 ### 2026-12-03 — Session 7: GitHub Repository Setup
 - User created GitHub repo: `https://github.com/iamnitishpattar/kalikadevi-jewelers`
 - Added [README.md](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/README.md) and initialized local Git for push.
+
+### 2026-12-04 — Session 8: Option 2 Free Standalone Domain & Cloud Database Readiness
+- **User Decision**: Selected **Option 2 (Free Standalone Domains via GitHub / Free DNS — DigitalPlat / ClouDNS + Cloudflare)** without Student Pack, with crash-free reliability.
+- **Actions Taken**:
+  - Upgraded [db.py](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/db.py) to support permanent cloud **PostgreSQL (`DATABASE_URL`)** via `pg8000` (for Neon/Supabase/Render Postgres) with automatic fallback to local SQLite `kalikadevi.db`.
+  - Installed `pg8000` into `.venv` and updated [requirements.txt](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/requirements.txt).
+  - Added `/health` endpoint in [main.py](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/main.py) and updated [render.yaml](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/render.yaml) for UptimeRobot 24/7 keep-alive.
+  - Updated [DEPLOYMENT_AND_WHATSAPP_GUIDE.md](file:///c:/Users/Nitish%20Pattar/Desktop/Kalikadevi%20Jewelers/DEPLOYMENT_AND_WHATSAPP_GUIDE.md) with step-by-step instructions for Neon PostgreSQL, Render, DigitalPlat (`.dpdns.org` / `.qzz.io`) + Cloudflare / ClouDNS (`.cloudns.in`), UptimeRobot, and Meta WhatsApp Cloud API.
