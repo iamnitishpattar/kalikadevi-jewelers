@@ -245,11 +245,11 @@
                 </div>
                 <div class="field-group">
                     <label for="co-phone">{{ t.checkout_phone }}</label>
-                    <input id="co-phone" type="tel" required placeholder="98XXXXXXXX" value="{{ request.state.user.phone if request.state.user else '' }}">
+                    <input id="co-phone" type="tel" required placeholder="91XXXXXXXX" value="{{ request.state.user.phone if request.state.user else '' }}">
                 </div>
                 <div class="field-group" style="grid-column: 1 / -1;">
                     <label for="co-village">{{ t.checkout_village }}</label>
-                    <input id="co-village" type="text" required placeholder="Kokatnur / Sindagi / Village name" value="{{ request.state.user.village_address if request.state.user else '' }}">
+                    <input id="co-village" type="text" required placeholder="{{ 'ನಿಮ್ಮ ಗ್ರಾಮ / ಪಟ್ಟಣ / ಪೂರ್ಣ ವಿಳಾಸ' if lang == 'kn' else 'Enter your village / town / full address' }}" value="{{ request.state.user.village_address if request.state.user else '' }}">
                 </div>
                 <div class="field-group">
                     <label for="co-payment">{{ t.checkout_payment }}</label>

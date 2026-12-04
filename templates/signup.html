@@ -27,13 +27,14 @@
                 <div class="field-group">
                     <label for="su-name">{{ t.checkout_name }}</label>
                     <input type="text" id="su-name" name="full_name" value="{{ form_data.full_name if form_data else '' }}"
+                           placeholder="{{ 'ನಿಮ್ಮ ಪೂರ್ಣ ಹೆಸರು ನಮೂದಿಸಿ' if lang == 'kn' else 'Enter your full name' }}"
                            autocomplete="name" required>
                 </div>
 
                 <div class="field-group">
                     <label for="su-phone">{{ t.checkout_phone }}</label>
                     <input type="tel" id="su-phone" name="phone" value="{{ form_data.phone if form_data else '' }}"
-                           inputmode="numeric" autocomplete="tel" required>
+                           placeholder="91XXXXXXXX" inputmode="numeric" autocomplete="tel" required>
                 </div>
 
                 <div class="field-group">
@@ -45,7 +46,8 @@
                 <div class="field-group">
                     <label for="su-village">{{ t.checkout_village }}</label>
                     <input type="text" id="su-village" name="village_address" value="{{ form_data.village_address if form_data else '' }}"
-                           placeholder="Kokatnur, Tq. Sindagi" autocomplete="street-address">
+                           placeholder="{{ 'ನಿಮ್ಮ ಗ್ರಾಮ / ಪಟ್ಟಣ / ಪೂರ್ಣ ವಿಳಾಸ' if lang == 'kn' else 'Enter your village / town / full address' }}"
+                           autocomplete="street-address">
                 </div>
 
                 <div class="field-group">
