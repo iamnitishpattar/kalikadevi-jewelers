@@ -280,27 +280,46 @@
                 <span class="status-badge">Not Configured — Add a free Brevo (300/day), Resend (100/day), or Gmail App Password</span>
                 {% endif %}
             </p>
-            <p style="font-size:0.74em; opacity:0.85; margin-bottom:1em;">
-                <strong>Free Option 1 (Brevo):</strong> brevo.com &rarr; SMTP &amp; API &rarr; Generate API Key + verified sender email (300 free emails/day, ₹0).<br>
-                <strong>Free Option 2 (Gmail App Password):</strong> Google Account &rarr; 2-Step Verification &rarr; App Passwords &rarr; paste Gmail + 16-char App Password (500/day, ₹0).
+            <p style="font-size:0.74em; opacity:0.85; margin-bottom:0.8em;">
+                <strong>Recommended Free Option (Google Apps Script — 100% Gmail Inbox, ₹0):</strong> Sends via your own Google account over HTTPS so Gmail never blocks it as spam/shared-IP.<br>
+                <strong>Other Options:</strong> Brevo API (300/day, ₹0) or Resend API (100/day, ₹0). *(Note: Render Free blocks direct Gmail SMTP ports 465/587.)*
             </p>
+            <details style="margin-bottom:1em; font-size:0.74em; border:1px solid rgba(250,32,68,0.35); padding:0.7em 0.9em;">
+                <summary style="cursor:pointer; font-weight:700; color:#fa2044;">How to create your free Google Apps Script Email URL in 60 seconds</summary>
+                <ol style="margin:0.6em 0 0.6em 1.2em; line-height:1.55;">
+                    <li>Open <strong>https://script.google.com</strong> (signed in with your Gmail) &rarr; <strong>New project</strong>.</li>
+                    <li>Replace everything in <code>Code.gs</code> with this code:<br>
+<pre style="white-space:pre-wrap; background:#111; color:#eee; padding:0.6em; margin:0.4em 0; border:1px solid #444; font-size:0.92em;">function doPost(e) {
+  var d = JSON.parse(e.postData.contents);
+  if (d.secret !== "kalikadevi9980") {
+    return ContentService.createTextOutput(JSON.stringify({ok:false, error:"Bad secret"})).setMimeType(ContentService.MimeType.JSON);
+  }
+  MailApp.sendEmail({ to: d.to, subject: d.subject, htmlBody: d.html || d.text, body: d.text || "", name: d.name || "Kalikadevi Jewelers" });
+  return ContentService.createTextOutput(JSON.stringify({ok:true})).setMimeType(ContentService.MimeType.JSON);
+}</pre>
+                    </li>
+                    <li>Click <strong>Deploy &rarr; New deployment &rarr; Web app</strong> (Execute as: <strong>Me</strong>, Who has access: <strong>Anyone</strong>) &rarr; Authorize Gmail access &rarr; Copy the <code>https://script.google.com/macros/s/.../exec</code> URL.</li>
+                    <li>Select <strong>Gmail via Google Apps Script</strong> below, paste that Web App URL into the URL/Email box, enter <code>kalikadevi9980</code> as the Secret/Key, and Save!</li>
+                </ol>
+            </details>
             <form method="post" action="/admin/email-settings" class="form-grid form-grid-2">
                 <div class="field-group">
                     <label for="em-provider">Email Provider (₹0 Free Tier)</label>
                     <select id="em-provider" name="email_provider">
+                        <option value="google_script" {{ 'selected' if email_cfg.provider == 'google_script' else '' }}>Gmail via Google Apps Script (Free 100/day — Best Inbox)</option>
                         <option value="brevo" {{ 'selected' if email_cfg.provider == 'brevo' else '' }}>Brevo API (Free 300/day)</option>
                         <option value="resend" {{ 'selected' if email_cfg.provider == 'resend' else '' }}>Resend API (Free 100/day)</option>
-                        <option value="gmail_smtp" {{ 'selected' if email_cfg.provider == 'gmail_smtp' else '' }}>Gmail App Password SMTP (Free 500/day)</option>
+                        <option value="gmail_smtp" {{ 'selected' if email_cfg.provider == 'gmail_smtp' else '' }}>Gmail App Password SMTP (Local/Paid Render)</option>
                     </select>
                 </div>
                 <div class="field-group">
-                    <label for="em-from">Sender Email / Gmail Address</label>
-                    <input type="email" id="em-from" name="email_from" value="{{ email_cfg.from_email }}" placeholder="kalikadevijewelers@gmail.com">
+                    <label for="em-from">Apps Script Web App URL (or Sender Email for Brevo/Resend)</label>
+                    <input type="text" id="em-from" name="email_from" value="{{ email_cfg.from_email }}" placeholder="https://script.google.com/macros/s/.../exec OR noreply@kalikadevigold.dpdns.org">
                 </div>
                 <div class="field-group" style="grid-column: 1 / -1;">
-                    <label for="em-key">API Key or Gmail 16-char App Password</label>
+                    <label for="em-key">Secret Token (kalikadevi9980) or Brevo/Resend API Key</label>
                     <input type="password" id="em-key" name="email_api_key"
-                           placeholder="{{ email_cfg.api_key_masked or 'Paste Brevo xkeysib-... / Resend re_... / Gmail App Password' }}"
+                           placeholder="{{ email_cfg.api_key_masked or 'kalikadevi9980 (Apps Script) OR xkeysib-... (Brevo)' }}"
                            autocomplete="off">
                 </div>
                 <div style="grid-column: 1 / -1; display:flex; gap:0.8em; flex-wrap:wrap; align-items:center;">
@@ -339,7 +358,52 @@
         })();
         </script>
 
-        <!-- 6. WHATSAPP DELIVERY LOGS -->
+        <!-- 6. REGISTERED BUYERS & EMAIL LOGS -->
+        <div class="panel-box">
+            <h2>Registered Buyer Accounts ({{ registered_users|length }})</h2>
+            <div class="table-scroll">
+                <table class="admin-table">
+                    <thead>
+                        <tr><th>Name</th><th>Phone</th><th>Email</th><th>Village</th><th>Joined</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for u in registered_users %}
+                        <tr>
+                            <td><strong>{{ u.full_name }}</strong></td>
+                            <td>{{ u.phone }}</td>
+                            <td>{{ u.email or '—' }}{% if u.email and u.email_verified %} <small>(Verified)</small>{% endif %}</td>
+                            <td>{{ u.village_address or '—' }}</td>
+                            <td><small>{{ u.created_at }}</small></td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="panel-box">
+            <h2>Recent Email Delivery Logs ({{ email_logs|length }})</h2>
+            <div class="table-scroll">
+                <table class="admin-table">
+                    <thead>
+                        <tr><th>Time</th><th>Type</th><th>To</th><th>Provider</th><th>Status / Detail</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for el in email_logs %}
+                        <tr>
+                            <td><small>{{ el.created_at }}</small></td>
+                            <td>{{ el.kind }}</td>
+                            <td>{{ el.to_email }}</td>
+                            <td>{{ el.provider }}</td>
+                            <td><strong>{{ el.status }}</strong><br><small>{{ el.detail }}</small></td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- 7. WHATSAPP DELIVERY LOGS -->
         <div class="panel-box">
             <h2>Recent WhatsApp Notification Logs ({{ wa_logs|length }})</h2>
             <div class="table-scroll">

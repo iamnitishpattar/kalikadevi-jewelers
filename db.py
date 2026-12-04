@@ -154,6 +154,8 @@ def _init_db_locked() -> None:
         cur.fetchone()
         cur.execute("SELECT COUNT(*) FROM email_otps")
         cur.fetchone()
+        cur.execute("SELECT COUNT(*) FROM email_logs")
+        cur.fetchone()
         if r_cnt > 0 and p_cnt > 0:
             conn.close()
             return
@@ -292,6 +294,17 @@ def _init_db_locked() -> None:
             otp_hash TEXT NOT NULL,
             expires_at INTEGER NOT NULL,
             used INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS email_logs (
+            id {id_col},
+            kind TEXT NOT NULL,
+            to_email TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            status TEXT NOT NULL,
+            detail TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL
         )
         """,
@@ -808,6 +821,48 @@ def track_by_query(q: str) -> dict:
     return {"orders": orders, "repairs": repairs}
 
 
+def log_email(kind: str, to_email: str, provider: str, status: str, detail: str = "") -> None:
+    try:
+        init_db()
+        conn = get_conn()
+        conn.execute(
+            """
+            INSERT INTO email_logs (kind, to_email, provider, status, detail, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (kind[:40], (to_email or "")[:180], (provider or "")[:40], status[:30], (detail or "")[:300], now_str()),
+        )
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+
+
+def list_email_logs(limit: int = 25) -> list[dict]:
+    init_db()
+    conn = get_conn()
+    rows = [
+        dict(r)
+        for r in conn.execute("SELECT * FROM email_logs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    ]
+    conn.close()
+    return rows
+
+
+def list_users_admin(limit: int = 30) -> list[dict]:
+    init_db()
+    conn = get_conn()
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, full_name, phone, email, village_address, email_verified, created_at FROM users ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    ]
+    conn.close()
+    return rows
+
+
 def log_whatsapp(ref_code: str, recipient_role: str, phone: str, mode: str, status: str, detail: str = "") -> None:
     conn = get_conn()
     conn.execute(
@@ -1278,5 +1333,47 @@ def get_user_orders_and_repairs(phone_raw: str) -> dict:
         repairs.append(dict(r))
 
     return {"orders": orders, "repairs": repairs}
+
+
+def log_email(kind: str, to_email: str, provider: str, status: str, detail: str = "") -> None:
+    try:
+        init_db()
+        conn = get_conn()
+        conn.execute(
+            """
+            INSERT INTO email_logs (kind, to_email, provider, status, detail, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (kind[:40], (to_email or "")[:180], (provider or "")[:40], status[:30], (detail or "")[:300], now_str()),
+        )
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+
+
+def list_email_logs(limit: int = 25) -> list[dict]:
+    init_db()
+    conn = get_conn()
+    rows = [
+        dict(r)
+        for r in conn.execute("SELECT * FROM email_logs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    ]
+    conn.close()
+    return rows
+
+
+def list_users_admin(limit: int = 30) -> list[dict]:
+    init_db()
+    conn = get_conn()
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, full_name, phone, email, village_address, email_verified, created_at FROM users ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    ]
+    conn.close()
+    return rows
 
 

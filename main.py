@@ -337,6 +337,8 @@ def admin_page(
     orders = []
     repairs = []
     wa_logs = []
+    email_logs = []
+    registered_users = []
     if authed:
         conn = db.get_conn()
         orders = [dict(r) for r in conn.execute("SELECT * FROM orders ORDER BY id DESC").fetchall()]
@@ -350,6 +352,8 @@ def admin_page(
             r["wa_buyer_url"] = whatsapp.build_wa_link(r["phone"], msg)
         conn.close()
         wa_logs = db.list_whatsapp_logs(25)
+        email_logs = db.list_email_logs(20)
+        registered_users = db.list_users_admin(25)
     wa_cfg = whatsapp.get_wa_config()
     safe_wa_cfg = {
         "has_token": bool(wa_cfg["token"]),
@@ -382,6 +386,8 @@ def admin_page(
             "wa_logs": wa_logs,
             "email_configured": mailer.is_email_configured(),
             "email_cfg": safe_email_cfg,
+            "email_logs": email_logs,
+            "registered_users": registered_users,
             "active_page": "admin",
         },
     )
@@ -1180,7 +1186,8 @@ def forgot_password_submit(
     user, raw_token = db.create_password_reset(cleaned)
     if user and raw_token:
         reset_url = f"{_external_base_url(request)}/reset-password?token={raw_token}"
-        mailer.send_password_reset_email(user["email"], user["full_name"], reset_url, lang)
+        ok, detail = mailer.send_password_reset_email(user["email"], user["full_name"], reset_url, lang)
+        db.log_email("password_reset", user["email"], mailer.get_email_config().get("provider", ""), "sent" if ok else "failed", detail)
 
     ok_msg = (
         "ಈ ಇಮೇಲ್ ನೋಂದಾಯಿತವಾಗಿದ್ದರೆ, ಪಾಸ್‌ವರ್ಡ್ ಮರುಹೊಂದಿಸುವ ಲಿಂಕ್ ಅನ್ನು ನಿಮ್ಮ ಇನ್‌ಬಾಕ್ಸ್‌ಗೆ ಕಳುಹಿಸಲಾಗಿದೆ (Spam ಫೋಲ್ಡರ್ ಕೂಡ ನೋಡಿ)."
@@ -1351,7 +1358,8 @@ def account_send_otp(request: Request, kj_lang: Optional[str] = Cookie(default=N
     otp = db.create_email_otp(user["email"])
     if not otp:
         return RedirectResponse(url="/account?err=server_error", status_code=303)
-    ok, _ = mailer.send_verification_otp_email(user["email"], user["full_name"], otp, lang)
+    ok, detail = mailer.send_verification_otp_email(user["email"], user["full_name"], otp, lang)
+    db.log_email("email_otp", user["email"], mailer.get_email_config().get("provider", ""), "sent" if ok else "failed", detail)
     return RedirectResponse(url="/account?msg=otp_sent" if ok else "/account?err=server_error", status_code=303)
 
 
@@ -1382,8 +1390,8 @@ def admin_save_email_settings(
     if not _is_valid_admin_session(kj_admin):
         return RedirectResponse(url="/admin", status_code=303)
     provider = email_provider.strip().lower()
-    if provider not in ("brevo", "resend", "gmail_smtp"):
-        provider = "brevo"
+    if provider not in ("google_script", "brevo", "resend", "gmail_smtp"):
+        provider = "google_script"
     db.set_setting("email_provider", provider)
     db.set_setting("email_from", email_from.strip())
     clean_key = email_api_key.strip()
@@ -1413,4 +1421,5 @@ def admin_email_test(
         ),
         "Your Kalikadevi Jewelers real-time email system is working for Password Resets and Email OTPs.",
     )
+    db.log_email("test_email", to_email, mailer.get_email_config().get("provider", ""), "sent" if ok else "failed", detail)
     return JSONResponse({"ok": ok, "detail": detail})

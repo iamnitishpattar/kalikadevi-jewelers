@@ -58,6 +58,8 @@ def get_email_config() -> dict[str, str]:
 
 def is_email_configured() -> bool:
     cfg = get_email_config()
+    if cfg["provider"] == "google_script":
+        return bool(cfg["from_email"].startswith("https://") and cfg["api_key"])
     if cfg["provider"] == "gmail_smtp":
         return bool(cfg["from_email"] and cfg["api_key"])
     if cfg["provider"] == "resend":
@@ -82,6 +84,35 @@ def send_email(to_email: str, subject: str, html_body: str, text_body: str) -> t
     sender_name = "Kalikadevi Jewelers"
 
     try:
+        if provider == "google_script":
+            if not from_email.startswith("https://"):
+                return False, "Paste your Google Apps Script Web App URL (https://script.google.com/...)."
+            payload = {
+                "secret": api_key,
+                "to": to_email,
+                "subject": subject,
+                "html": html_body,
+                "text": text_body,
+                "name": sender_name,
+            }
+            req = urllib.request.Request(
+                from_email,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                raw = resp.read().decode("utf-8", errors="ignore")
+                try:
+                    parsed = json.loads(raw)
+                    if parsed.get("ok"):
+                        return True, "Sent via Gmail (Apps Script)"
+                    return False, str(parsed.get("error") or "Apps Script error")[:160]
+                except Exception:
+                    if 200 <= resp.status < 300:
+                        return True, "Sent via Google Apps Script"
+                    return False, f"Apps Script HTTP {resp.status}"
+
         if provider == "brevo":
             if not from_email:
                 return False, "Sender email address is required for Brevo."
