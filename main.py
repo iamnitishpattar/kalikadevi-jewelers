@@ -25,9 +25,23 @@ from translations import CATEGORIES, TRANSLATIONS
 import mailer
 BASE_DIR = Path(__file__).resolve().parent
 ADMIN_PIN = os.environ.get("KALIKADEVI_ADMIN_PIN", "9980")
-SESSION_SECRET = os.environ.get("KALIKADEVI_SESSION_SECRET") or hashlib.sha256(
-    (ADMIN_PIN + ":" + str(BASE_DIR)).encode()
-).hexdigest()
+_ENV_SESSION_SECRET = os.environ.get("KALIKADEVI_SESSION_SECRET", "").strip()
+_RUNTIME_SESSION_SECRET = ""
+_SECRET_LOCK = threading.Lock()
+
+
+def _get_session_secret() -> str:
+    global _RUNTIME_SESSION_SECRET
+    if _ENV_SESSION_SECRET:
+        return _ENV_SESSION_SECRET
+    if _RUNTIME_SESSION_SECRET:
+        return _RUNTIME_SESSION_SECRET
+    with _SECRET_LOCK:
+        if not _RUNTIME_SESSION_SECRET:
+            _RUNTIME_SESSION_SECRET = db.get_or_create_session_secret()
+        return _RUNTIME_SESSION_SECRET
+
+
 ALLOWED_STATUSES = {"pending", "confirmed", "crafting", "ready", "completed", "cancelled"}
 _RATE_LOCK = threading.Lock()
 _LOGIN_FAILS: dict[str, list[float]] = {}
@@ -36,8 +50,17 @@ _LAST_RATE_REFRESH = 0.0
 
 
 def _client_ip(request: Request) -> str:
-    fwd = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-    return fwd or (request.client.host if request.client else "unknown")
+    cf_ip = request.headers.get("cf-connecting-ip", "").strip()
+    if cf_ip:
+        return cf_ip[:64]
+    tc_ip = request.headers.get("true-client-ip", "").strip()
+    if tc_ip:
+        return tc_ip[:64]
+    xff = [p.strip() for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()]
+    if xff:
+        # Rightmost entry is appended by the trusted edge proxy (prevents client-side XFF prepend spoofing)
+        return xff[-1][:64]
+    return (request.client.host if request.client else "unknown")[:64]
 
 
 def _check_rate_limit(bucket: dict[str, list[float]], key: str, limit: int, window_sec: int) -> bool:
@@ -61,7 +84,7 @@ def _sign_admin_session() -> str:
     ts = str(int(time.time()))
     nonce = secrets.token_hex(8)
     payload = f"{ts}.{nonce}"
-    sig = hmac.new(SESSION_SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    sig = hmac.new(_get_session_secret().encode(), payload.encode(), hashlib.sha256).hexdigest()
     return f"{payload}.{sig}"
 
 
@@ -77,16 +100,20 @@ def _is_valid_admin_session(cookie_val: Optional[str]) -> bool:
     age = time.time() - int(ts_str)
     if age < -60 or age > 60 * 60 * 12:
         return False
-    expected = hmac.new(SESSION_SECRET.encode(), f"{ts_str}.{nonce}".encode(), hashlib.sha256).hexdigest()
+    expected = hmac.new(_get_session_secret().encode(), f"{ts_str}.{nonce}".encode(), hashlib.sha256).hexdigest()
     return hmac.compare_digest(sig, expected)
 
 
 def _verify_same_origin(request: Request) -> None:
-    """Reject cross-site form/fetch POSTs to admin endpoints."""
-    host = request.headers.get("host", "").lower()
-    origin = request.headers.get("origin", "")
-    referer = request.headers.get("referer", "")
+    """Reject cross-site form/fetch POSTs to state-changing endpoints."""
+    host = request.headers.get("host", "").lower().strip()
+    if not host:
+        raise HTTPException(status_code=403, detail="Missing host header")
+    origin = request.headers.get("origin", "").strip()
+    referer = request.headers.get("referer", "").strip()
     if origin:
+        if origin.lower() == "null":
+            raise HTTPException(status_code=403, detail="Cross-site request blocked")
         parsed = urllib.parse.urlparse(origin)
         if parsed.netloc.lower() != host:
             raise HTTPException(status_code=403, detail="Cross-site request blocked")
@@ -141,16 +168,67 @@ def _startup_warm():
     threading.Thread(target=_warm, daemon=True).start()
 
 
-@app.middleware("http")
-async def add_security_and_cache_headers(request: Request, call_next):
-    response = await call_next(request)
-    response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "DENY")
-    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
-    if request.url.path.startswith("/static/"):
-        response.headers.setdefault("Cache-Control", "public, max-age=604800")
-    return response
+class SecurityAndSessionMiddleware:
+    """Pure ASGI middleware (zero BaseHTTPMiddleware stream overhead / memory leaks)."""
+
+    def __init__(self, app_asgi):
+        self.app = app_asgi
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+        state = scope.setdefault("state", {})
+        if path.startswith("/static/") or path == "/health":
+            state["user"] = None
+        else:
+            req = Request(scope)
+            state["user"] = _get_current_user(req)
+
+        proto = ""
+        for k_b, v_b in scope.get("headers", []):
+            if k_b.lower() == b"x-forwarded-proto":
+                proto = v_b.decode("latin1").split(",")[0].strip().lower()
+                break
+        is_https = proto == "https" or scope.get("scheme") == "https"
+
+        async def send_wrapped(message):
+            if message.get("type") == "http.response.start":
+                hdrs = list(message.get("headers", []))
+                existing = {k.lower() for k, _ in hdrs}
+                defaults = [
+                    (b"x-content-type-options", b"nosniff"),
+                    (b"x-frame-options", b"DENY"),
+                    (b"referrer-policy", b"strict-origin-when-cross-origin"),
+                    (b"permissions-policy", b"geolocation=(), microphone=(), camera=()"),
+                    (b"content-security-policy", b"frame-ancestors 'none'; object-src 'none'; base-uri 'self'"),
+                ]
+                if is_https:
+                    defaults.append((b"strict-transport-security", b"max-age=31536000; includeSubDomains"))
+                if path.startswith("/static/"):
+                    defaults.append((b"cache-control", b"public, max-age=604800"))
+                for k, v in defaults:
+                    if k not in existing:
+                        hdrs.append((k, v))
+                message = {**message, "headers": hdrs}
+            await send(message)
+
+        await self.app(scope, receive, send_wrapped)
+
+
+app.add_middleware(SecurityAndSessionMiddleware)
+
+
+@app.exception_handler(Exception)
+async def _safe_unhandled_exception(request: Request, exc: Exception):
+    if request.url.path.startswith("/api/"):
+        return JSONResponse({"detail": "Temporary server error. Please try again."}, status_code=500)
+    return HTMLResponse(
+        "<h2>Temporary Error</h2><p>Something went wrong. Please go back and try again.</p><p><a href='/'>Return Home</a></p>",
+        status_code=500,
+    )
 
 
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
@@ -173,7 +251,7 @@ def fetch_live_market_rates() -> dict:
         g_html = urllib.request.urlopen(
             urllib.request.Request("https://www.goodreturns.in/gold-rates/bangalore.html", headers=headers),
             timeout=6,
-        ).read().decode("utf-8", errors="ignore")
+        ).read(512_000).decode("utf-8", errors="ignore")
         g_body = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", g_html[g_html.find("<body"):]))
         m24 = re.search(r"24K\s*(?:&nbsp;)?\s*Gold\s*(?:&nbsp;)?\s*/g\s*(?:&#x20b9;|₹)\s*([0-9,]+)", g_body)
         m22 = re.search(r"22K\s*(?:&nbsp;)?\s*Gold\s*(?:&nbsp;)?\s*/g\s*(?:&#x20b9;|₹)\s*([0-9,]+)", g_body)
@@ -182,7 +260,7 @@ def fetch_live_market_rates() -> dict:
         s_html = urllib.request.urlopen(
             urllib.request.Request("https://www.goodreturns.in/silver-rates/bangalore.html", headers=headers),
             timeout=6,
-        ).read().decode("utf-8", errors="ignore")
+        ).read(512_000).decode("utf-8", errors="ignore")
         s_body = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", s_html[s_html.find("<body"):]))
         ms = re.search(
             r"1 Kg\s+[A-Za-z]+\s+\d+,\s+\d+\s+(?:&#x20b9;|₹)\s*[0-9,]+\s+(?:&#x20b9;|₹)\s*[0-9,]+\s+(?:&#x20b9;|₹)\s*([0-9,]+)",
@@ -341,16 +419,18 @@ def admin_page(
     registered_users = []
     if authed:
         conn = db.get_conn()
-        orders = [dict(r) for r in conn.execute("SELECT * FROM orders ORDER BY id DESC").fetchall()]
-        for o in orders:
-            o["items"] = json.loads(o["items_json"])
-            msg = whatsapp.format_status_update_message(o["order_code"], o["customer_name"], o["status"], lang)
-            o["wa_buyer_url"] = whatsapp.build_wa_link(o["phone"], msg)
-        repairs = [dict(r) for r in conn.execute("SELECT * FROM custom_repairs ORDER BY id DESC").fetchall()]
-        for r in repairs:
-            msg = whatsapp.format_status_update_message(r["request_code"], r["customer_name"], r["status"], lang)
-            r["wa_buyer_url"] = whatsapp.build_wa_link(r["phone"], msg)
-        conn.close()
+        try:
+            orders = [dict(r) for r in conn.execute("SELECT * FROM orders ORDER BY id DESC LIMIT 200").fetchall()]
+            for o in orders:
+                o["items"] = json.loads(o["items_json"])
+                msg = whatsapp.format_status_update_message(o["order_code"], o["customer_name"], o["status"], lang)
+                o["wa_buyer_url"] = whatsapp.build_wa_link(o["phone"], msg)
+            repairs = [dict(r) for r in conn.execute("SELECT * FROM custom_repairs ORDER BY id DESC LIMIT 200").fetchall()]
+            for r in repairs:
+                msg = whatsapp.format_status_update_message(r["request_code"], r["customer_name"], r["status"], lang)
+                r["wa_buyer_url"] = whatsapp.build_wa_link(r["phone"], msg)
+        finally:
+            conn.close()
         wa_logs = db.list_whatsapp_logs(25)
         email_logs = db.list_email_logs(20)
         registered_users = db.list_users_admin(25)
@@ -402,7 +482,7 @@ def admin_login(
     _verify_same_origin(request)
     lang = get_lang(kj_lang)
     ip = _client_ip(request)
-    if not _check_rate_limit(_LOGIN_FAILS, ip, limit=10, window_sec=600):
+    if not _check_rate_limit(_LOGIN_FAILS, ip, limit=5, window_sec=600):
         raise HTTPException(status_code=429, detail="Too many login attempts. Try again in 10 minutes.")
     if not hmac.compare_digest(pin.strip(), ADMIN_PIN):
         return templates.TemplateResponse(
@@ -563,7 +643,8 @@ def api_rates():
 
 
 @app.post("/api/rates/refresh")
-def api_rates_refresh(kj_admin: Optional[str] = Cookie(default=None)):
+def api_rates_refresh(request: Request, kj_admin: Optional[str] = Cookie(default=None)):
+    _verify_same_origin(request)
     global _LAST_RATE_REFRESH
     now = time.monotonic()
     if not _is_valid_admin_session(kj_admin) and (now - _LAST_RATE_REFRESH) < 60:
@@ -639,13 +720,20 @@ def whatsapp_webhook_verify(
 @app.post("/api/whatsapp/webhook")
 async def whatsapp_webhook_receive(request: Request, background_tasks: BackgroundTasks):
     raw_body = await request.body()
+    if len(raw_body) > 256_000:
+        raise HTTPException(status_code=413, detail="Payload too large")
     app_secret = os.environ.get("WHATSAPP_APP_SECRET", "").strip()
     if app_secret:
         sig_hdr = request.headers.get("x-hub-signature-256", "")
         expected = "sha256=" + hmac.new(app_secret.encode(), raw_body, hashlib.sha256).hexdigest()
         if not hmac.compare_digest(sig_hdr, expected):
             raise HTTPException(status_code=403, detail="Invalid webhook signature")
-    body = json.loads(raw_body.decode("utf-8"))
+    try:
+        body = json.loads(raw_body.decode("utf-8"))
+        if not isinstance(body, dict):
+            raise ValueError("JSON root must be an object")
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid webhook JSON payload")
     for entry in body.get("entry", []):
         for change in entry.get("changes", []):
             val = change.get("value", {})
@@ -678,6 +766,7 @@ def api_products(request: Request, category: str = "all", metal: str = "all", q:
 
 @app.post("/api/orders")
 def api_create_order(payload: OrderCreateIn, request: Request, background_tasks: BackgroundTasks = None):
+    _verify_same_origin(request)
     current_user = getattr(request.state, "user", None)
     if not current_user:
         raise HTTPException(status_code=401, detail="Please login or create a free account before placing an order.")
@@ -732,6 +821,7 @@ def api_create_order(payload: OrderCreateIn, request: Request, background_tasks:
 
 @app.post("/api/custom-repairs")
 def api_create_custom_repair(payload: CustomRepairIn, request: Request, background_tasks: BackgroundTasks = None):
+    _verify_same_origin(request)
     current_user = getattr(request.state, "user", None)
     if not current_user:
         raise HTTPException(status_code=401, detail="Please login or create a free account before booking a repair or custom design.")
@@ -789,44 +879,44 @@ def api_track(q: str = ""):
 # ==============================================================================
 # Customer Auth (Signup / Mobile-or-Email Login / Password Reset Link / Account)
 # ==============================================================================
-def _sign_user_session(user_id: int) -> str:
-    payload = f"u:{int(user_id)}:{int(time.time())}"
-    sig = hmac.new(SESSION_SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()
+def _sign_user_session(user_id: int, pw_tag: Optional[str] = None) -> str:
+    if pw_tag is None:
+        _, pw_tag = db.get_user_session_record(int(user_id))
+    payload = f"u:{int(user_id)}:{int(time.time())}:{pw_tag}"
+    sig = hmac.new(_get_session_secret().encode(), payload.encode(), hashlib.sha256).hexdigest()
     return f"{payload}.{sig}"
 
 
-def _verify_user_session(token: Optional[str]) -> Optional[int]:
-    if not token or "." not in token:
-        return None
+def _verify_user_session(token: Optional[str]) -> tuple[Optional[int], str]:
+    if not token or "." not in token or len(token) > 256:
+        return None, ""
     try:
         payload, sig = token.rsplit(".", 1)
-        expected = hmac.new(SESSION_SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()
+        expected = hmac.new(_get_session_secret().encode(), payload.encode(), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(sig, expected):
-            return None
-        prefix, uid_s, ts_s = payload.split(":", 2)
-        if prefix != "u":
-            return None
+            return None, ""
+        parts = payload.split(":")
+        if len(parts) != 4 or parts[0] != "u":
+            return None, ""
+        uid_s, ts_s, pw_tag = parts[1], parts[2], parts[3]
         if int(time.time()) - int(ts_s) > 2592000:  # 30 days
-            return None
-        return int(uid_s)
+            return None, ""
+        return int(uid_s), pw_tag
     except Exception:
-        return None
+        return None, ""
 
 
 def _get_current_user(request: Request) -> Optional[dict]:
-    uid = _verify_user_session(request.cookies.get("kj_user"))
-    if not uid:
+    uid, tok_pw_tag = _verify_user_session(request.cookies.get("kj_user"))
+    if not uid or not tok_pw_tag:
         return None
     try:
-        return db.get_user_by_id(uid)
+        user, db_pw_tag = db.get_user_session_record(uid)
+        if not user or not db_pw_tag or not hmac.compare_digest(tok_pw_tag, db_pw_tag):
+            return None
+        return user
     except Exception:
         return None
-
-
-@app.middleware("http")
-async def attach_buyer_session(request: Request, call_next):
-    request.state.user = _get_current_user(request)
-    return await call_next(request)
 
 
 def _safe_next_url(raw: str, default: str = "/account") -> str:
@@ -836,12 +926,27 @@ def _safe_next_url(raw: str, default: str = "/account") -> str:
     return default
 
 
+_ALLOWED_PUBLIC_HOSTS = {
+    "kalikadevigold.dpdns.org",
+    "www.kalikadevigold.dpdns.org",
+    "kalikadevi-jewelers.onrender.com",
+    "127.0.0.1:8000",
+    "localhost:8000",
+    "testserver",
+}
+
+
 def _external_base_url(request: Request) -> str:
-    proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
-    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
-    if host:
-        return f"{proto.split(',')[0].strip()}://{host.split(',')[0].strip()}"
-    return str(request.base_url).rstrip("/")
+    env_url = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    if env_url.startswith("https://") or env_url.startswith("http://"):
+        return env_url
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",")[0].strip().lower()
+    if proto not in ("http", "https"):
+        proto = "https"
+    raw_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip().lower()
+    if raw_host in _ALLOWED_PUBLIC_HOSTS:
+        return f"{proto}://{raw_host}"
+    return "https://kalikadevigold.dpdns.org"
 
 
 def _auth_msg(code: str, lang: str) -> str:
@@ -850,6 +955,7 @@ def _auth_msg(code: str, lang: str) -> str:
         "invalid_phone": "Please enter a valid 10-digit Indian mobile number.",
         "invalid_email": "Please enter a valid email address (or leave it blank).",
         "weak_password": "Password must be at least 6 characters long.",
+        "too_long_password": "Password must be 128 characters or fewer.",
         "password_mismatch": "Passwords do not match. Please check both fields.",
         "phone_exists": "This mobile number already has an account. Please login instead.",
         "email_exists": "This email is already linked to another account. Please login instead.",
@@ -863,7 +969,7 @@ def _auth_msg(code: str, lang: str) -> str:
         "otp_sent": "A 6-digit verification OTP has been sent to your email. Check Spam/Promotions if not in Inbox.",
         "otp_verified": "Your email address is now verified!",
         "otp_invalid": "Invalid or expired 6-digit OTP. Please request a fresh OTP.",
-        "email_unconfigured": "Automatic email sending is not activated yet on the shop dashboard. Call +91 99800 84378 or ask owner to add free Brevo/Gmail key in /admin.",
+        "email_unconfigured": "Online password recovery is temporarily unavailable. Please call +91 99800 84378 for assistance.",
         "server_error": "Something went wrong. Please try again in a moment.",
     }
     kn_map = {
@@ -871,6 +977,7 @@ def _auth_msg(code: str, lang: str) -> str:
         "invalid_phone": "ದಯವಿಟ್ಟು ಮಾನ್ಯವಾದ 10-ಅಂಕಿಯ ಮೊಬೈಲ್ ಸಂಖ್ಯೆಯನ್ನು ನಮೂದಿಸಿ.",
         "invalid_email": "ದಯವಿಟ್ಟು ಮಾನ್ಯವಾದ ಇಮೇಲ್ ವಿಳಾಸ ನಮೂದಿಸಿ (ಅಥವಾ ಖಾಲಿ ಬಿಡಿ).",
         "weak_password": "ಪಾಸ್‌ವರ್ಡ್ ಕನಿಷ್ಠ 6 ಅಕ್ಷರಗಳಷ್ಟು ಉದ್ದವಿರಬೇಕು.",
+        "too_long_password": "ಪಾಸ್‌ವರ್ಡ್ 128 ಅಕ್ಷರಗಳ ಒಳಗಿರಬೇಕು.",
         "password_mismatch": "ಎರಡೂ ಪಾಸ್‌ವರ್ಡ್‌ಗಳು ಹೊಂದಿಕೆಯಾಗುತ್ತಿಲ್ಲ.",
         "phone_exists": "ಈ ಮೊಬೈಲ್ ಸಂಖ್ಯೆ ಈಗಾಗಲೇ ನೋಂದಾಯಿತವಾಗಿದೆ. ದಯವಿಟ್ಟು ಲಾಗಿನ್ ಆಗಿ.",
         "email_exists": "ಈ ಇಮೇಲ್ ಈಗಾಗಲೇ ಮತ್ತೊಂದು ಖಾತೆಗೆ ಲಿಂಕ್ ಆಗಿದೆ. ದಯವಿಟ್ಟು ಲಾಗಿನ್ ಆಗಿ.",
@@ -955,7 +1062,10 @@ def login_submit(
             status_code=429,
         )
 
-    user = db.authenticate_user(identifier, password)
+    if len(password) > 128:
+        user = None
+    else:
+        user = db.authenticate_user(identifier, password)
     if not user:
         return templates.TemplateResponse(
             request,

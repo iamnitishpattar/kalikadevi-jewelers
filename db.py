@@ -983,6 +983,8 @@ def normalize_email(raw: Optional[str]) -> Optional[str]:
 
 
 def hash_password(password: str) -> str:
+    if not password or len(password) > 128:
+        raise ValueError("Password must be 1 to 128 characters.")
     salt = _secrets.token_hex(16)
     iterations = 120_000
     dk = _hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), iterations)
@@ -991,6 +993,8 @@ def hash_password(password: str) -> str:
 
 def verify_password(password: str, stored_hash: str) -> bool:
     try:
+        if not password or len(password) > 128 or not stored_hash:
+            return False
         algo, iters_s, salt, expected_hex = stored_hash.split("$", 3)
         if algo != "pbkdf2_sha256":
             return False
@@ -998,6 +1002,24 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return _hmac.compare_digest(dk.hex(), expected_hex)
     except Exception:
         return False
+
+
+def _pw_tag(password_hash: str) -> str:
+    return _hashlib.sha256((password_hash or "").encode("utf-8")).hexdigest()[:12]
+
+
+_SECRET_LOCK = threading.Lock()
+
+
+def get_or_create_session_secret() -> str:
+    """Return a persistent 256-bit cryptographic secret stored in DB settings."""
+    with _SECRET_LOCK:
+        val = get_setting("internal_session_secret", "")
+        if len(val) >= 32:
+            return val
+        new_secret = _secrets.token_hex(32)
+        set_setting("internal_session_secret", new_secret)
+        return new_secret
 
 
 def _sanitize_user_row(row) -> Optional[dict]:
@@ -1011,9 +1033,25 @@ def _sanitize_user_row(row) -> Optional[dict]:
 def get_user_by_id(user_id: int) -> Optional[dict]:
     init_db()
     conn = get_conn()
-    row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-    conn.close()
-    return _sanitize_user_row(row)
+    try:
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        return _sanitize_user_row(row)
+    finally:
+        conn.close()
+
+
+def get_user_session_record(user_id: int) -> tuple[Optional[dict], str]:
+    """Return (sanitized_user, 12-char pw_tag) for session invalidation across password resets."""
+    init_db()
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not row:
+            return None, ""
+        tag = _pw_tag(row["password_hash"])
+        return _sanitize_user_row(row), tag
+    finally:
+        conn.close()
 
 
 def find_user_by_identifier(identifier: str, include_hash: bool = False) -> Optional[dict]:
@@ -1069,6 +1107,8 @@ def create_user(
         return None, "invalid_email"
     if not password or len(password) < 6:
         return None, "weak_password"
+    if len(password) > 128:
+        return None, "too_long_password"
 
     pw_hash = hash_password(password)
     conn = get_conn()
@@ -1200,28 +1240,32 @@ def create_password_reset(email_raw: str, ttl_seconds: int = 1800) -> tuple[Opti
 
 def is_reset_token_valid(raw_token: str) -> bool:
     token = (raw_token or "").strip()
-    if not token or len(token) < 16:
+    if not token or len(token) < 16 or len(token) > 128:
         return False
     init_db()
     token_hash = _hashlib.sha256(token.encode("utf-8")).hexdigest()
     conn = get_conn()
-    row = conn.execute(
-        "SELECT id, expires_at, used FROM password_resets WHERE token_hash = ?",
-        (token_hash,),
-    ).fetchone()
-    conn.close()
-    if not row:
-        return False
-    return int(row["used"]) == 0 and int(row["expires_at"]) > int(time.time())
+    try:
+        row = conn.execute(
+            "SELECT id, expires_at, used FROM password_resets WHERE token_hash = ?",
+            (token_hash,),
+        ).fetchone()
+        if not row:
+            return False
+        return int(row["used"]) == 0 and int(row["expires_at"]) > int(time.time())
+    finally:
+        conn.close()
 
 
 def verify_and_consume_reset_token(raw_token: str, new_password: str) -> tuple[bool, Optional[str]]:
     """Verify reset token, update user's password, and mark token used."""
     token = (raw_token or "").strip()
-    if not token or len(token) < 16:
+    if not token or len(token) < 16 or len(token) > 128:
         return False, "invalid_token"
     if not new_password or len(new_password) < 6:
         return False, "weak_password"
+    if len(new_password) > 128:
+        return False, "too_long_password"
     init_db()
     token_hash = _hashlib.sha256(token.encode("utf-8")).hexdigest()
     conn = get_conn()
@@ -1256,17 +1300,19 @@ def create_email_otp(email_raw: str, ttl_seconds: int = 900) -> Optional[str]:
     otp_hash = _hashlib.sha256(f"{email}:{otp}".encode("utf-8")).hexdigest()
     expires_at = int(time.time()) + ttl_seconds
     conn = get_conn()
-    conn.execute("UPDATE email_otps SET used = 1 WHERE LOWER(email) = ? AND used = 0", (email,))
-    conn.execute(
-        """
-        INSERT INTO email_otps (email, otp_hash, expires_at, used, created_at)
-        VALUES (?, ?, ?, 0, ?)
-        """,
-        (email, otp_hash, expires_at, now_str()),
-    )
-    conn.commit()
-    conn.close()
-    return otp
+    try:
+        conn.execute("UPDATE email_otps SET used = 1 WHERE LOWER(email) = ? AND used = 0", (email,))
+        conn.execute(
+            """
+            INSERT INTO email_otps (email, otp_hash, expires_at, used, created_at)
+            VALUES (?, ?, ?, 0, ?)
+            """,
+            (email, otp_hash, expires_at, now_str()),
+        )
+        conn.commit()
+        return otp
+    finally:
+        conn.close()
 
 
 def verify_email_otp(email_raw: str, otp_raw: str) -> bool:
@@ -1277,25 +1323,25 @@ def verify_email_otp(email_raw: str, otp_raw: str) -> bool:
     init_db()
     otp_hash = _hashlib.sha256(f"{email}:{otp}".encode("utf-8")).hexdigest()
     conn = get_conn()
-    row = conn.execute(
-        """
-        SELECT id, otp_hash, expires_at, used FROM email_otps
-        WHERE LOWER(email) = ? AND used = 0
-        ORDER BY id DESC LIMIT 1
-        """,
-        (email,),
-    ).fetchone()
-    if not row or int(row["expires_at"]) <= int(time.time()):
+    try:
+        row = conn.execute(
+            """
+            SELECT id, otp_hash, expires_at, used FROM email_otps
+            WHERE LOWER(email) = ? AND used = 0
+            ORDER BY id DESC LIMIT 1
+            """,
+            (email,),
+        ).fetchone()
+        if not row or int(row["expires_at"]) <= int(time.time()):
+            return False
+        if not _hmac.compare_digest(row["otp_hash"], otp_hash):
+            return False
+        conn.execute("UPDATE email_otps SET used = 1 WHERE id = ?", (row["id"],))
+        conn.execute("UPDATE users SET email_verified = 1 WHERE LOWER(email) = ?", (email,))
+        conn.commit()
+        return True
+    finally:
         conn.close()
-        return False
-    if not _hmac.compare_digest(row["otp_hash"], otp_hash):
-        conn.close()
-        return False
-    conn.execute("UPDATE email_otps SET used = 1 WHERE id = ?", (row["id"],))
-    conn.execute("UPDATE users SET email_verified = 1 WHERE LOWER(email) = ?", (email,))
-    conn.commit()
-    conn.close()
-    return True
 
 
 def get_user_orders_and_repairs(phone_raw: str) -> dict:

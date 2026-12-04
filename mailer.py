@@ -59,7 +59,7 @@ def get_email_config() -> dict[str, str]:
 def is_email_configured() -> bool:
     cfg = get_email_config()
     if cfg["provider"] == "google_script":
-        return bool(cfg["from_email"].startswith("https://") and cfg["api_key"])
+        return bool(cfg["from_email"].startswith("https://script.google.com/macros/") and cfg["api_key"])
     if cfg["provider"] == "gmail_smtp":
         return bool(cfg["from_email"] and cfg["api_key"])
     if cfg["provider"] == "resend":
@@ -75,7 +75,7 @@ def send_email(to_email: str, subject: str, html_body: str, text_body: str) -> t
     api_key = cfg["api_key"]
     from_email = cfg["from_email"]
 
-    if not to_email or "@" not in to_email:
+    if not to_email or "@" not in to_email or len(to_email) > 180 or "\r" in to_email or "\n" in to_email:
         return False, "Invalid recipient email."
 
     if not api_key:
@@ -85,8 +85,8 @@ def send_email(to_email: str, subject: str, html_body: str, text_body: str) -> t
 
     try:
         if provider == "google_script":
-            if not from_email.startswith("https://"):
-                return False, "Paste your Google Apps Script Web App URL (https://script.google.com/...)."
+            if not from_email.startswith("https://script.google.com/macros/"):
+                return False, "Invalid Apps Script URL (must start with https://script.google.com/macros/)."
             payload = {
                 "secret": api_key,
                 "to": to_email,
