@@ -26,14 +26,15 @@
 .dark-mode-button {
   background: var(--primary);
   border: none;
-  height: 2em;
-  width: 2em;
+  height: 32px;
+  width: 32px;
   border-radius: 50%;
   display: flex;
   justify-content: center;
   align-items: center;
   position: relative;
   overflow: hidden;
+  flex-shrink: 0;
   box-shadow: 0 4px 15px rgba(0, 0, 0, 0.35);
 }
 

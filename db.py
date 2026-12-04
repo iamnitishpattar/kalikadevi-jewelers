@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sqlite3
 import ssl
 import threading
@@ -701,26 +702,71 @@ def create_custom_repair(
 
 
 def track_by_query(q: str) -> dict:
-    clean = q.strip()
-    conn = get_conn()
-    orders = [
-        dict(r)
-        for r in conn.execute(
-            "SELECT * FROM orders WHERE order_code = ? OR phone LIKE ? ORDER BY id DESC",
-            (clean.upper(), f"%{clean}%"),
-        ).fetchall()
-    ]
-    for o in orders:
-        o["items"] = json.loads(o["items_json"])
+    clean = (q or "").strip()
+    if not clean:
+        return {"orders": [], "repairs": []}
 
-    repairs = [
-        dict(r)
-        for r in conn.execute(
-            "SELECT * FROM custom_repairs WHERE request_code = ? OR phone LIKE ? ORDER BY id DESC",
-            (clean.upper(), f"%{clean}%"),
+    code_upper = clean.upper()
+    digits = re.sub(r"\D", "", clean)
+    conn = get_conn()
+    orders_raw = []
+    repairs_raw = []
+
+    if re.fullmatch(r"K[JR]-\d+", code_upper):
+        orders_raw = conn.execute(
+            "SELECT * FROM orders WHERE order_code = ? ORDER BY id DESC",
+            (code_upper,),
         ).fetchall()
-    ]
+        repairs_raw = conn.execute(
+            "SELECT * FROM custom_repairs WHERE request_code = ? ORDER BY id DESC",
+            (code_upper,),
+        ).fetchall()
+    elif len(digits) >= 10:
+        tail10 = digits[-10:]
+        full12 = "91" + tail10
+        orders_raw = conn.execute(
+            "SELECT * FROM orders WHERE phone = ? OR phone = ? ORDER BY id DESC LIMIT 20",
+            (tail10, full12),
+        ).fetchall()
+        repairs_raw = conn.execute(
+            "SELECT * FROM custom_repairs WHERE phone = ? OR phone = ? ORDER BY id DESC LIMIT 20",
+            (tail10, full12),
+        ).fetchall()
     conn.close()
+
+    orders = []
+    for r in orders_raw:
+        d = dict(r)
+        orders.append(
+            {
+                "order_code": d["order_code"],
+                "customer_name": d["customer_name"],
+                "payment_mode": d["payment_mode"],
+                "delivery_mode": d["delivery_mode"],
+                "estimated_total": d["estimated_total"],
+                "status": d["status"],
+                "created_at": d["created_at"],
+                "items": json.loads(d["items_json"]),
+            }
+        )
+
+    repairs = []
+    for r in repairs_raw:
+        d = dict(r)
+        repairs.append(
+            {
+                "request_code": d["request_code"],
+                "request_type": d["request_type"],
+                "customer_name": d["customer_name"],
+                "ornament_type": d["ornament_type"],
+                "metal": d["metal"],
+                "approx_weight": d["approx_weight"],
+                "description": d["description"],
+                "status": d["status"],
+                "created_at": d["created_at"],
+            }
+        )
+
     return {"orders": orders, "repairs": repairs}
 
 

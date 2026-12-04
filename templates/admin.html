@@ -46,7 +46,7 @@
             <form method="post" action="/admin/whatsapp-settings" class="form-grid form-grid-2" style="margin-top: 1em;">
                 <div class="field-group">
                     <label>Meta WhatsApp Access Token</label>
-                    <input name="whatsapp_token" type="password" value="{{ wa_cfg.token }}" placeholder="EAAG...">
+                    <input name="whatsapp_token" type="password" value="" placeholder="{{ 'Saved (leave blank to keep existing)' if wa_cfg.has_token else 'EAAG...' }}">
                 </div>
                 <div class="field-group">
                     <label>Meta Phone Number ID</label>
@@ -85,7 +85,14 @@
                 const r = await fetch("/api/admin/whatsapp-test", { method: "POST", body: fd });
                 const d = await r.json();
                 const box = document.getElementById("wa-test-result");
-                box.innerHTML = `<div class="alert-box"><strong>${d.ok ? "Test Sent!" : "Not Sent"}:</strong> ${d.detail}</div>`;
+                box.innerHTML = "";
+                const div = document.createElement("div");
+                div.className = "alert-box";
+                const strong = document.createElement("strong");
+                strong.textContent = d.ok ? "Test Sent!: " : "Not Sent: ";
+                div.appendChild(strong);
+                div.appendChild(document.createTextNode(String(d.detail || "")));
+                box.appendChild(div);
             });
             document.getElementById("sim-send-btn")?.addEventListener("click", async () => {
                 const fd = new FormData();
