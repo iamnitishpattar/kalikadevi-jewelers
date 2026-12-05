@@ -502,3 +502,119 @@ body.dark-mode .pw-toggle-btn {
   color: #fff !important;
   border-radius: 0.2em;
 }
+
+.pwa-install-banner[hidden],
+.footer-install-btn[hidden],
+.pwa-install-cta[hidden] {
+  display: none !important;
+}
+
+.pwa-install-banner {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  width: calc(100% - 24px);
+  max-width: 580px;
+  z-index: 950;
+  background: #181616;
+  color: #f5f5f5;
+  border: 1px solid rgba(232, 186, 68, 0.55);
+  border-radius: 14px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  padding: 12px 14px;
+}
+
+.pwa-banner-inner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.pwa-banner-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 11px;
+  flex-shrink: 0;
+  border: 1px solid rgba(232, 186, 68, 0.4);
+}
+
+.pwa-banner-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pwa-banner-copy strong {
+  display: block;
+  font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+  font-size: 0.96rem;
+  color: #ffffff !important;
+  line-height: 1.25;
+}
+
+.pwa-banner-copy p {
+  margin: 3px 0 0;
+  font-size: 0.82rem;
+  color: #cfcfcf !important;
+  line-height: 1.35;
+}
+
+.pwa-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.pwa-install-cta {
+  padding: 9px 14px !important;
+  font-size: 0.84rem !important;
+  border-radius: 8px !important;
+  white-space: nowrap;
+}
+
+.pwa-dismiss-btn {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #d6d6d6 !important;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 0.82rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pwa-dismiss-btn:hover {
+  border-color: rgba(255, 255, 255, 0.5);
+  color: #ffffff !important;
+}
+
+.footer-install-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  margin-top: 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(232, 186, 68, 0.55);
+  background: rgba(232, 186, 68, 0.12);
+  color: #f6d57a !important;
+  font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.footer-install-btn:hover {
+  background: rgba(232, 186, 68, 0.22);
+}
+
+@media (max-width: 540px) {
+  .pwa-banner-inner {
+    flex-wrap: wrap;
+  }
+  .pwa-banner-actions {
+    width: 100%;
+    justify-content: flex-end;
+    margin-top: 4px;
+  }
+}

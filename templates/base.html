@@ -14,12 +14,19 @@
         href="https://fonts.googleapis.com/css2?family=Noto+Sans+Kannada:wght@400;700&family=Roboto:wght@400;700&display=swap"
         rel="stylesheet">
 
-    <link rel="stylesheet" href="/static/css/animations.css?v=20261204f">
-    <link rel="stylesheet" href="/static/css/root.css?v=20261204f">
-    <link rel="stylesheet" href="/static/css/local.css?v=20261204f">
-    <link rel="stylesheet" href="/static/css/grid.css?v=20261204f">
-    <link rel="stylesheet" href="/static/css/dark.css?v=20261204f">
-    <link rel="stylesheet" href="/static/css/shop.css?v=20261204f">
+    <link rel="stylesheet" href="/static/css/animations.css?v=20261205a">
+    <link rel="stylesheet" href="/static/css/root.css?v=20261205a">
+    <link rel="stylesheet" href="/static/css/local.css?v=20261205a">
+    <link rel="stylesheet" href="/static/css/grid.css?v=20261205a">
+    <link rel="stylesheet" href="/static/css/dark.css?v=20261205a">
+    <link rel="stylesheet" href="/static/css/shop.css?v=20261205a">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <meta name="theme-color" content="#121212">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="{{ 'ಕಾಳಿಕಾದೇವಿ ಚಿನ್ನ' if lang == 'kn' else 'Kalikadevi Gold' }}">
+    <link rel="apple-touch-icon" href="/static/images/apple-touch-icon.png">
 </head>
 
 <body class="dark-mode">
@@ -116,9 +123,24 @@
             <div class="credit">
                 <p><span>© 2026 {{ t.brand }} — {{ t.quality_sig }}, Kokatnur 586115</span></p>
                 <p><span>English / ಕನ್ನಡ</span></p>
+                <p><button id="footer-install-btn" type="button" class="footer-install-btn" hidden>{{ t.pwa_footer_btn }}</button></p>
             </div>
         </div>
     </footer>
+
+    <div id="pwa-install-banner" class="pwa-install-banner" role="dialog" aria-live="polite" aria-label="{{ t.pwa_banner_title }}" hidden>
+        <div class="pwa-banner-inner">
+            <img src="/static/images/app-icon-192.png" alt="Kalikadevi Gold" class="pwa-banner-icon" width="48" height="48">
+            <div class="pwa-banner-copy">
+                <strong id="pwa-banner-title">{{ t.pwa_banner_title }}</strong>
+                <p id="pwa-banner-desc">{{ t.pwa_banner_desc }}</p>
+            </div>
+            <div class="pwa-banner-actions">
+                <button id="pwa-install-btn" type="button" class="btn-primary pwa-install-cta">{{ t.pwa_install_btn }}</button>
+                <button id="pwa-dismiss-btn" type="button" class="pwa-dismiss-btn">{{ t.pwa_later_btn }}</button>
+            </div>
+        </div>
+    </div>
 
     <script>
         window.APP_LANG = "{{ lang }}";
@@ -126,7 +148,7 @@
         window.T = {{ t | tojson }};
         window.CATEGORIES = {{ categories | tojson }};
     </script>
-    <script defer src="/static/js/app.js?v=20261204f"></script>
+    <script defer src="/static/js/app.js?v=20261205a"></script>
     {% block scripts %}{% endblock %}
 </body>
 

@@ -13,7 +13,7 @@ from typing import Optional
 
 from fastapi import BackgroundTasks, Body, Cookie, FastAPI, Form, HTTPException, Query, Request
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
@@ -181,7 +181,7 @@ class SecurityAndSessionMiddleware:
 
         path = scope.get("path", "")
         state = scope.setdefault("state", {})
-        if path.startswith("/static/") or path == "/health":
+        if path.startswith("/static/") or path in ("/health", "/sw.js", "/manifest.webmanifest"):
             state["user"] = None
         else:
             req = Request(scope)
@@ -637,6 +637,68 @@ def admin_update_repair_status(
         else:
             _dispatch_whatsapp(row["request_code"], "buyer_status", row["phone"], msg)
     return RedirectResponse(url="/admin", status_code=303)
+
+
+@app.get("/manifest.webmanifest")
+def pwa_manifest(request: Request):
+    is_kn = request.cookies.get("kj_lang", "en") == "kn"
+    name = "ಕಾಳಿಕಾದೇವಿ ಚಿನ್ನ" if is_kn else "Kalikadevi Gold"
+    desc = (
+        "ಕೊಕಟನೂರಿನ ನಂಬಿಕಸ್ತ 24K/22K ಚಿನ್ನ, ಬೆಳ್ಳಿ, ಕಸ್ಟಮ್ ಆಭರಣ ಮತ್ತು ದುರಸ್ತಿ ಸೇವೆ"
+        if is_kn
+        else "Kokatnur's trusted 24K/22K gold, silver, custom ornaments & jewellery repair by Umesh Pattar"
+    )
+    manifest = {
+        "id": "/?source=pwa",
+        "name": name,
+        "short_name": name,
+        "description": desc,
+        "start_url": "/?source=pwa",
+        "scope": "/",
+        "display": "standalone",
+        "orientation": "portrait",
+        "background_color": "#121212",
+        "theme_color": "#121212",
+        "lang": "kn-IN" if is_kn else "en-IN",
+        "categories": ["shopping", "lifestyle"],
+        "icons": [
+            {
+                "src": "/static/images/app-icon-192.png",
+                "sizes": "192x192",
+                "type": "image/png",
+                "purpose": "any",
+            },
+            {
+                "src": "/static/images/app-icon-512.png",
+                "sizes": "512x512",
+                "type": "image/png",
+                "purpose": "any",
+            },
+            {
+                "src": "/static/images/app-icon-maskable-512.png",
+                "sizes": "512x512",
+                "type": "image/png",
+                "purpose": "maskable",
+            },
+        ],
+    }
+    return Response(
+        content=json.dumps(manifest, ensure_ascii=False),
+        media_type="application/manifest+json; charset=utf-8",
+        headers={"Cache-Control": "no-cache", "Vary": "Cookie"},
+    )
+
+
+@app.get("/sw.js")
+def pwa_service_worker():
+    return FileResponse(
+        path=BASE_DIR / "static" / "sw.js",
+        media_type="application/javascript; charset=utf-8",
+        headers={
+            "Service-Worker-Allowed": "/",
+            "Cache-Control": "no-cache",
+        },
+    )
 
 
 @app.api_route("/health", methods=["GET", "HEAD"])

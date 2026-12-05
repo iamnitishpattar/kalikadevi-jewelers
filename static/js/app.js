@@ -474,4 +474,120 @@
             btn.textContent = isHidden ? (btn.dataset.hide || "Hide") : (btn.dataset.show || "Show");
         });
     });
+
+    // PWA Service Worker registration + bilingual install banner
+    if ("serviceWorker" in navigator) {
+        window.addEventListener("load", () => {
+            navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+        });
+    }
+
+    (function initPwaInstall() {
+        const banner = document.getElementById("pwa-install-banner");
+        const installBtn = document.getElementById("pwa-install-btn");
+        const dismissBtn = document.getElementById("pwa-dismiss-btn");
+        const descEl = document.getElementById("pwa-banner-desc");
+        const footerBtn = document.getElementById("footer-install-btn");
+        if (!banner && !footerBtn) return;
+
+        const isStandalone =
+            (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) ||
+            window.navigator.standalone === true;
+        if (isStandalone || window.location.pathname.startsWith("/admin")) return;
+
+        const DISMISS_KEY = "kj_pwa_dismissed_at";
+        const DISMISS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+        const isDismissed = () => {
+            try {
+                const raw = localStorage.getItem(DISMISS_KEY);
+                return raw && Date.now() - Number(raw) < DISMISS_TTL_MS;
+            } catch (_) {
+                return false;
+            }
+        };
+        const markDismissed = () => {
+            try {
+                localStorage.setItem(DISMISS_KEY, String(Date.now()));
+            } catch (_) {}
+        };
+
+        const ua = navigator.userAgent || "";
+        const isIOS =
+            /iPad|iPhone|iPod/.test(ua) ||
+            (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+        const isIOSSafari = isIOS && /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS/i.test(ua);
+
+        let deferredPrompt = null;
+
+        async function triggerInstall() {
+            if (deferredPrompt) {
+                const promptEvent = deferredPrompt;
+                deferredPrompt = null;
+                try {
+                    await promptEvent.prompt();
+                    const choice = await promptEvent.userChoice;
+                    if (banner) banner.hidden = true;
+                    if (choice && choice.outcome === "accepted") {
+                        if (footerBtn) footerBtn.hidden = true;
+                    } else {
+                        markDismissed();
+                    }
+                } catch (_) {
+                    if (banner) banner.hidden = true;
+                }
+                return;
+            }
+            if (isIOSSafari && banner) {
+                if (descEl && window.T && window.T.pwa_ios_tip) {
+                    descEl.textContent = window.T.pwa_ios_tip;
+                }
+                if (installBtn) installBtn.hidden = true;
+                banner.hidden = false;
+            }
+        }
+
+        window.addEventListener("beforeinstallprompt", (e) => {
+            e.preventDefault();
+            deferredPrompt = e;
+            if (footerBtn) footerBtn.hidden = false;
+            if (banner && !isDismissed()) {
+                setTimeout(() => {
+                    if (deferredPrompt && !isDismissed()) {
+                        if (installBtn) installBtn.hidden = false;
+                        banner.hidden = false;
+                    }
+                }, 1800);
+            }
+        });
+
+        if (isIOSSafari) {
+            if (footerBtn) footerBtn.hidden = false;
+            if (banner && !isDismissed()) {
+                setTimeout(() => {
+                    if (!isDismissed()) {
+                        if (descEl && window.T && window.T.pwa_ios_tip) {
+                            descEl.textContent = window.T.pwa_ios_tip;
+                        }
+                        if (installBtn) installBtn.hidden = true;
+                        banner.hidden = false;
+                    }
+                }, 2500);
+            }
+        }
+
+        if (installBtn) installBtn.addEventListener("click", triggerInstall);
+        if (footerBtn) footerBtn.addEventListener("click", triggerInstall);
+        if (dismissBtn) {
+            dismissBtn.addEventListener("click", () => {
+                if (banner) banner.hidden = true;
+                markDismissed();
+            });
+        }
+
+        window.addEventListener("appinstalled", () => {
+            deferredPrompt = null;
+            if (banner) banner.hidden = true;
+            if (footerBtn) footerBtn.hidden = true;
+        });
+    })();
 })();
