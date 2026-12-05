@@ -14,12 +14,12 @@
         href="https://fonts.googleapis.com/css2?family=Noto+Sans+Kannada:wght@400;700&family=Roboto:wght@400;700&display=swap"
         rel="stylesheet">
 
-    <link rel="stylesheet" href="/static/css/animations.css?v=20261205a">
-    <link rel="stylesheet" href="/static/css/root.css?v=20261205a">
-    <link rel="stylesheet" href="/static/css/local.css?v=20261205a">
-    <link rel="stylesheet" href="/static/css/grid.css?v=20261205a">
-    <link rel="stylesheet" href="/static/css/dark.css?v=20261205a">
-    <link rel="stylesheet" href="/static/css/shop.css?v=20261205a">
+    <link rel="stylesheet" href="/static/css/animations.css?v=20261205b">
+    <link rel="stylesheet" href="/static/css/root.css?v=20261205b">
+    <link rel="stylesheet" href="/static/css/local.css?v=20261205b">
+    <link rel="stylesheet" href="/static/css/grid.css?v=20261205b">
+    <link rel="stylesheet" href="/static/css/dark.css?v=20261205b">
+    <link rel="stylesheet" href="/static/css/shop.css?v=20261205b">
     <link rel="manifest" href="/manifest.webmanifest">
     <meta name="theme-color" content="#121212">
     <meta name="mobile-web-app-capable" content="yes">
@@ -128,15 +128,15 @@
         </div>
     </footer>
 
-    <div id="pwa-install-banner" class="pwa-install-banner" role="dialog" aria-live="polite" aria-label="{{ t.pwa_banner_title }}" hidden>
+    <div id="pwa-install-banner" class="pwa-install-banner" role="dialog" aria-modal="true" aria-labelledby="pwa-banner-title" hidden>
         <div class="pwa-banner-inner">
-            <img src="/static/images/app-icon-192.png" alt="Kalikadevi Gold" class="pwa-banner-icon" width="48" height="48">
-            <div class="pwa-banner-copy">
-                <strong id="pwa-banner-title">{{ t.pwa_banner_title }}</strong>
-                <p id="pwa-banner-desc">{{ t.pwa_banner_desc }}</p>
-            </div>
+            <button id="pwa-close-x" type="button" class="pwa-close-x" aria-label="{{ t.pwa_later_btn }}">&times;</button>
+            <img src="/static/images/app-icon-192.png" alt="{{ t.pwa_app_name }}" class="pwa-banner-icon" width="76" height="76">
+            <span class="pwa-app-name">{{ t.pwa_app_name }}</span>
+            <strong id="pwa-banner-title">{{ t.pwa_banner_title }}</strong>
+            <p id="pwa-banner-desc">{{ t.pwa_banner_desc }}</p>
             <div class="pwa-banner-actions">
-                <button id="pwa-install-btn" type="button" class="btn-primary pwa-install-cta">{{ t.pwa_install_btn }}</button>
+                <button id="pwa-install-btn" type="button" class="pwa-install-cta">{{ t.pwa_install_btn }}</button>
                 <button id="pwa-dismiss-btn" type="button" class="pwa-dismiss-btn">{{ t.pwa_later_btn }}</button>
             </div>
         </div>
@@ -148,7 +148,7 @@
         window.T = {{ t | tojson }};
         window.CATEGORIES = {{ categories | tojson }};
     </script>
-    <script defer src="/static/js/app.js?v=20261205a"></script>
+    <script defer src="/static/js/app.js?v=20261205b"></script>
     {% block scripts %}{% endblock %}
 </body>
 

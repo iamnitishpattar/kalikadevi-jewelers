@@ -486,6 +486,7 @@
         const banner = document.getElementById("pwa-install-banner");
         const installBtn = document.getElementById("pwa-install-btn");
         const dismissBtn = document.getElementById("pwa-dismiss-btn");
+        const closeXBtn = document.getElementById("pwa-close-x");
         const descEl = document.getElementById("pwa-banner-desc");
         const footerBtn = document.getElementById("footer-install-btn");
         if (!banner && !footerBtn) return;
@@ -575,12 +576,21 @@
             }
         }
 
+        const closeBanner = () => {
+            if (banner) banner.hidden = true;
+            markDismissed();
+        };
+
         if (installBtn) installBtn.addEventListener("click", triggerInstall);
         if (footerBtn) footerBtn.addEventListener("click", triggerInstall);
-        if (dismissBtn) {
-            dismissBtn.addEventListener("click", () => {
-                if (banner) banner.hidden = true;
-                markDismissed();
+        if (dismissBtn) dismissBtn.addEventListener("click", closeBanner);
+        if (closeXBtn) closeXBtn.addEventListener("click", closeBanner);
+        if (banner) {
+            banner.addEventListener("click", (e) => {
+                if (e.target === banner) closeBanner();
+            });
+            document.addEventListener("keydown", (e) => {
+                if (e.key === "Escape" && !banner.hidden) closeBanner();
             });
         }
 

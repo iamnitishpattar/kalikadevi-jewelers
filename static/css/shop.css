@@ -511,74 +511,125 @@ body.dark-mode .pw-toggle-btn {
 
 .pwa-install-banner {
   position: fixed;
-  left: 50%;
-  bottom: 16px;
-  transform: translateX(-50%);
-  width: calc(100% - 24px);
-  max-width: 580px;
-  z-index: 950;
-  background: #181616;
-  color: #f5f5f5;
-  border: 1px solid rgba(232, 186, 68, 0.55);
-  border-radius: 14px;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
-  padding: 12px 14px;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(4px);
 }
 
 .pwa-banner-inner {
+  position: relative;
+  width: 340px;
+  max-width: calc(100vw - 36px);
+  min-height: 320px;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 12px;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  background: linear-gradient(165deg, #1d1818 0%, #141212 100%);
+  color: #f5f5f5;
+  border: 1.5px solid rgba(232, 186, 68, 0.65);
+  border-radius: 20px;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.75);
+  padding: 20px 22px 18px;
+}
+
+.pwa-close-x {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  background: transparent;
+  border: none;
+  color: #bdbdbd !important;
+  font-size: 1.5rem;
+  line-height: 1;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.pwa-close-x:hover {
+  color: #ffffff !important;
 }
 
 .pwa-banner-icon {
-  width: 48px;
-  height: 48px;
-  border-radius: 11px;
+  width: 76px;
+  height: 76px;
+  border-radius: 18px;
   flex-shrink: 0;
-  border: 1px solid rgba(232, 186, 68, 0.4);
+  border: 1.5px solid rgba(232, 186, 68, 0.55);
+  box-shadow: 0 6px 20px rgba(250, 32, 68, 0.25);
 }
 
-.pwa-banner-copy {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.pwa-banner-copy strong {
-  display: block;
+.pwa-app-name {
   font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
-  font-size: 0.96rem;
-  color: #ffffff !important;
-  line-height: 1.25;
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #e8ba44 !important;
+  margin-top: 2px;
 }
 
-.pwa-banner-copy p {
-  margin: 3px 0 0;
+.pwa-banner-inner strong {
+  display: block;
+  font-family: 'Russo', 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+  font-weight: normal;
+  font-size: 1.08rem;
+  color: #ffffff !important;
+  line-height: 1.3;
+  margin: 0;
+}
+
+.pwa-banner-inner p {
+  margin: 0 0 4px;
   font-size: 0.82rem;
   color: #cfcfcf !important;
-  line-height: 1.35;
+  line-height: 1.4;
 }
 
 .pwa-banner-actions {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  width: 100%;
   gap: 8px;
-  flex-shrink: 0;
+  margin-top: 4px;
 }
 
 .pwa-install-cta {
-  padding: 9px 14px !important;
-  font-size: 0.84rem !important;
-  border-radius: 8px !important;
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #fa2044;
+  color: #ffffff !important;
+  border: none;
+  font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+  font-weight: 700;
+  padding: 11px 16px;
+  font-size: 0.94rem;
+  border-radius: 10px;
+  cursor: pointer;
   white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(250, 32, 68, 0.35);
+  transition: background 0.18s ease, transform 0.12s ease;
+}
+
+.pwa-install-cta:hover {
+  background: #dc1637;
 }
 
 .pwa-dismiss-btn {
+  width: 100%;
   background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  color: #d6d6d6 !important;
-  border-radius: 8px;
-  padding: 8px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #c9c9c9 !important;
+  border-radius: 10px;
+  padding: 8px 14px;
   font-size: 0.82rem;
   cursor: pointer;
   white-space: nowrap;
@@ -606,15 +657,4 @@ body.dark-mode .pw-toggle-btn {
 
 .footer-install-btn:hover {
   background: rgba(232, 186, 68, 0.22);
-}
-
-@media (max-width: 540px) {
-  .pwa-banner-inner {
-    flex-wrap: wrap;
-  }
-  .pwa-banner-actions {
-    width: 100%;
-    justify-content: flex-end;
-    margin-top: 4px;
-  }
 }
