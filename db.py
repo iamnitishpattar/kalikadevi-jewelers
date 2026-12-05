@@ -591,21 +591,23 @@ def list_products(
                 return cached
 
     conn = get_conn()
-    sql = "SELECT * FROM products WHERE 1=1"
-    params: list = []
-    if category and category != "all":
-        sql += " AND category = ?"
-        params.append(category)
-    if metal and metal != "all":
-        sql += " AND metal LIKE ?"
-        params.append(f"%{metal}%")
-    if query:
-        sql += " AND (name_en LIKE ? OR name_kn LIKE ? OR desc_en LIKE ? OR desc_kn LIKE ?)"
-        q = f"%{query}%"
-        params.extend([q, q, q, q])
-    sql += " ORDER BY featured DESC, id ASC"
-    rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
-    conn.close()
+    try:
+        sql = "SELECT * FROM products WHERE 1=1"
+        params: list = []
+        if category and category != "all":
+            sql += " AND category = ?"
+            params.append(category)
+        if metal and metal != "all":
+            sql += " AND metal LIKE ?"
+            params.append(f"%{metal}%")
+        if query:
+            sql += " AND (name_en LIKE ? OR name_kn LIKE ? OR desc_en LIKE ? OR desc_kn LIKE ?)"
+            q = f"%{query}%"
+            params.extend([q, q, q, q])
+        sql += " ORDER BY featured DESC, id ASC"
+        rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+    finally:
+        conn.close()
 
     if (not category or category == "all") and (not metal or metal == "all") and not query:
         _CACHE["products"] = [dict(r) for r in rows]
@@ -619,8 +621,10 @@ def list_products(
 def get_product(product_id: int) -> dict | None:
     rates = get_rates()
     conn = get_conn()
-    row = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
-    conn.close()
+    try:
+        row = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+    finally:
+        conn.close()
     if not row:
         return None
     d = dict(row)
@@ -628,11 +632,13 @@ def get_product(product_id: int) -> dict | None:
     return d
 
 
-def next_code(prefix: str, table: str, col: str) -> str:
+def next_code(prefix: str, table: str, col: str, offset: int = 0) -> str:
     conn = get_conn()
-    row = conn.execute(f"SELECT MAX(id) AS m FROM {table}").fetchone()
-    conn.close()
-    num = 1001 + (row["m"] or 0)
+    try:
+        row = conn.execute(f"SELECT MAX(id) AS m FROM {table}").fetchone()
+    finally:
+        conn.close()
+    num = 1001 + (row["m"] or 0) + offset
     return f"{prefix}-{num}"
 
 
@@ -673,42 +679,58 @@ def create_order(
     if not enriched_items:
         raise ValueError("No valid ornaments in cart")
 
-    order_code = next_code("KJ", "orders", "order_code")
     ts = now_str()
-    conn = get_conn()
-    conn.execute(
-        """
-        INSERT INTO orders (
-            order_code, customer_name, phone, village_address,
-            payment_mode, delivery_mode, advance_amount, advance_ref,
-            items_json, estimated_total, gold_22k_rate_snapshot, silver_1g_rate_snapshot,
-            notes, status, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
-        """,
-        (
-            order_code,
-            customer_name.strip(),
-            phone.strip(),
-            village_address.strip(),
-            payment_mode,
-            delivery_mode,
-            float(advance_amount or 0),
-            advance_ref.strip(),
-            json.dumps(enriched_items, ensure_ascii=False),
-            round(total),
-            rates["gold_22k_10g"],
-            round(rates["silver_1kg"] / 1000.0, 2),
-            notes.strip(),
-            ts,
-            ts,
-        ),
-    )
-    conn.commit()
-    row = conn.execute("SELECT * FROM orders WHERE order_code = ?", (order_code,)).fetchone()
-    conn.close()
-    result = dict(row)
-    result["items"] = json.loads(result["items_json"])
-    return result
+    for attempt in range(6):
+        order_code = (
+            next_code("KJ", "orders", "order_code", offset=attempt)
+            if attempt < 5
+            else f"KJ-{int(time.time()) % 100000}-{_secrets.token_hex(2).upper()}"
+        )
+        conn = get_conn()
+        try:
+            conn.execute(
+                """
+                INSERT INTO orders (
+                    order_code, customer_name, phone, village_address,
+                    payment_mode, delivery_mode, advance_amount, advance_ref,
+                    items_json, estimated_total, gold_22k_rate_snapshot, silver_1g_rate_snapshot,
+                    notes, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                """,
+                (
+                    order_code,
+                    customer_name.strip()[:120],
+                    phone.strip()[:25],
+                    village_address.strip()[:250],
+                    payment_mode,
+                    delivery_mode,
+                    float(advance_amount or 0),
+                    advance_ref.strip()[:120],
+                    json.dumps(enriched_items, ensure_ascii=False),
+                    round(total),
+                    rates["gold_22k_10g"],
+                    round(rates["silver_1kg"] / 1000.0, 2),
+                    notes.strip()[:400],
+                    ts,
+                    ts,
+                ),
+            )
+            conn.commit()
+            row = conn.execute("SELECT * FROM orders WHERE order_code = ?", (order_code,)).fetchone()
+            result = dict(row)
+            result["items"] = json.loads(result["items_json"])
+            return result
+        except Exception as exc:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            msg = str(exc).lower()
+            if ("unique" in msg or "duplicate" in msg) and attempt < 5:
+                continue
+            raise
+        finally:
+            conn.close()
 
 
 def create_custom_repair(
@@ -722,34 +744,50 @@ def create_custom_repair(
     payment_mode: str,
     description: str,
 ) -> dict:
-    req_code = next_code("KR", "custom_repairs", "request_code")
     ts = now_str()
-    conn = get_conn()
-    conn.execute(
-        """
-        INSERT INTO custom_repairs (
-            request_code, request_type, customer_name, phone, village_address,
-            ornament_type, metal, approx_weight, payment_mode, description, status, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
-        """,
-        (
-            req_code,
-            request_type,
-            customer_name.strip(),
-            phone.strip(),
-            village_address.strip(),
-            ornament_type.strip(),
-            metal.strip(),
-            approx_weight.strip(),
-            payment_mode,
-            description.strip(),
-            ts,
-        ),
-    )
-    conn.commit()
-    row = conn.execute("SELECT * FROM custom_repairs WHERE request_code = ?", (req_code,)).fetchone()
-    conn.close()
-    return dict(row)
+    for attempt in range(6):
+        req_code = (
+            next_code("KR", "custom_repairs", "request_code", offset=attempt)
+            if attempt < 5
+            else f"KR-{int(time.time()) % 100000}-{_secrets.token_hex(2).upper()}"
+        )
+        conn = get_conn()
+        try:
+            conn.execute(
+                """
+                INSERT INTO custom_repairs (
+                    request_code, request_type, customer_name, phone, village_address,
+                    ornament_type, metal, approx_weight, payment_mode, description, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                """,
+                (
+                    req_code,
+                    request_type,
+                    customer_name.strip()[:120],
+                    phone.strip()[:25],
+                    village_address.strip()[:250],
+                    ornament_type.strip()[:120],
+                    metal.strip()[:50],
+                    approx_weight.strip()[:40],
+                    payment_mode,
+                    description.strip()[:600],
+                    ts,
+                ),
+            )
+            conn.commit()
+            row = conn.execute("SELECT * FROM custom_repairs WHERE request_code = ?", (req_code,)).fetchone()
+            return dict(row)
+        except Exception as exc:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            msg = str(exc).lower()
+            if ("unique" in msg or "duplicate" in msg) and attempt < 5:
+                continue
+            raise
+        finally:
+            conn.close()
 
 
 def track_by_query(q: str) -> dict:
@@ -760,30 +798,32 @@ def track_by_query(q: str) -> dict:
     code_upper = clean.upper()
     digits = re.sub(r"\D", "", clean)
     conn = get_conn()
-    orders_raw = []
-    repairs_raw = []
+    try:
+        orders_raw = []
+        repairs_raw = []
 
-    if re.fullmatch(r"K[JR]-\d+", code_upper):
-        orders_raw = conn.execute(
-            "SELECT * FROM orders WHERE order_code = ? ORDER BY id DESC",
-            (code_upper,),
-        ).fetchall()
-        repairs_raw = conn.execute(
-            "SELECT * FROM custom_repairs WHERE request_code = ? ORDER BY id DESC",
-            (code_upper,),
-        ).fetchall()
-    elif len(digits) >= 10:
-        tail10 = digits[-10:]
-        full12 = "91" + tail10
-        orders_raw = conn.execute(
-            "SELECT * FROM orders WHERE phone = ? OR phone = ? ORDER BY id DESC LIMIT 20",
-            (tail10, full12),
-        ).fetchall()
-        repairs_raw = conn.execute(
-            "SELECT * FROM custom_repairs WHERE phone = ? OR phone = ? ORDER BY id DESC LIMIT 20",
-            (tail10, full12),
-        ).fetchall()
-    conn.close()
+        if re.fullmatch(r"K[JR]-\d+", code_upper):
+            orders_raw = conn.execute(
+                "SELECT * FROM orders WHERE order_code = ? ORDER BY id DESC",
+                (code_upper,),
+            ).fetchall()
+            repairs_raw = conn.execute(
+                "SELECT * FROM custom_repairs WHERE request_code = ? ORDER BY id DESC",
+                (code_upper,),
+            ).fetchall()
+        elif len(digits) >= 10:
+            tail10 = digits[-10:]
+            full12 = "91" + tail10
+            orders_raw = conn.execute(
+                "SELECT * FROM orders WHERE phone = ? OR phone = ? ORDER BY id DESC LIMIT 20",
+                (tail10, full12),
+            ).fetchall()
+            repairs_raw = conn.execute(
+                "SELECT * FROM custom_repairs WHERE phone = ? OR phone = ? ORDER BY id DESC LIMIT 20",
+                (tail10, full12),
+            ).fetchall()
+    finally:
+        conn.close()
 
     orders = []
     for r in orders_raw:
@@ -841,26 +881,30 @@ def log_email(kind: str, to_email: str, provider: str, status: str, detail: str 
 def list_email_logs(limit: int = 25) -> list[dict]:
     init_db()
     conn = get_conn()
-    rows = [
-        dict(r)
-        for r in conn.execute("SELECT * FROM email_logs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-    ]
-    conn.close()
-    return rows
+    try:
+        rows = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM email_logs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        ]
+        return rows
+    finally:
+        conn.close()
 
 
 def list_users_admin(limit: int = 30) -> list[dict]:
     init_db()
     conn = get_conn()
-    rows = [
-        dict(r)
-        for r in conn.execute(
-            "SELECT id, full_name, phone, email, village_address, email_verified, created_at FROM users ORDER BY id DESC LIMIT ?",
-            (limit,),
-        ).fetchall()
-    ]
-    conn.close()
-    return rows
+    try:
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, full_name, phone, email, village_address, email_verified, created_at FROM users ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        ]
+        return rows
+    finally:
+        conn.close()
 
 
 def log_whatsapp(ref_code: str, recipient_role: str, phone: str, mode: str, status: str, detail: str = "") -> None:
@@ -1061,16 +1105,18 @@ def find_user_by_identifier(identifier: str, include_hash: bool = False) -> Opti
     if not raw:
         return None
     conn = get_conn()
-    row = None
-    if "@" in raw:
-        email = normalize_email(raw)
-        if email:
-            row = conn.execute("SELECT * FROM users WHERE LOWER(email) = ?", (email,)).fetchone()
-    else:
-        phone = normalize_phone(raw)
-        if phone:
-            row = conn.execute("SELECT * FROM users WHERE phone = ?", (phone,)).fetchone()
-    conn.close()
+    try:
+        row = None
+        if "@" in raw:
+            email = normalize_email(raw)
+            if email:
+                row = conn.execute("SELECT * FROM users WHERE LOWER(email) = ?", (email,)).fetchone()
+        else:
+            phone = normalize_phone(raw)
+            if phone:
+                row = conn.execute("SELECT * FROM users WHERE phone = ?", (phone,)).fetchone()
+    finally:
+        conn.close()
     if not row:
         return None
     return dict(row) if include_hash else _sanitize_user_row(row)
@@ -1216,26 +1262,27 @@ def create_password_reset(email_raw: str, ttl_seconds: int = 1800) -> tuple[Opti
         return None, None
     init_db()
     conn = get_conn()
-    row = conn.execute("SELECT * FROM users WHERE LOWER(email) = ?", (email,)).fetchone()
-    if not row:
+    try:
+        row = conn.execute("SELECT * FROM users WHERE LOWER(email) = ?", (email,)).fetchone()
+        if not row:
+            return None, None
+        user = _sanitize_user_row(row)
+        raw_token = _secrets.token_urlsafe(32)
+        token_hash = _hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        expires_at = int(time.time()) + ttl_seconds
+        # Invalidate older unused tokens for this user
+        conn.execute("UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0", (user["id"],))
+        conn.execute(
+            """
+            INSERT INTO password_resets (user_id, token_hash, expires_at, used, created_at)
+            VALUES (?, ?, ?, 0, ?)
+            """,
+            (user["id"], token_hash, expires_at, now_str()),
+        )
+        conn.commit()
+        return user, raw_token
+    finally:
         conn.close()
-        return None, None
-    user = _sanitize_user_row(row)
-    raw_token = _secrets.token_urlsafe(32)
-    token_hash = _hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
-    expires_at = int(time.time()) + ttl_seconds
-    # Invalidate older unused tokens for this user
-    conn.execute("UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0", (user["id"],))
-    conn.execute(
-        """
-        INSERT INTO password_resets (user_id, token_hash, expires_at, used, created_at)
-        VALUES (?, ?, ?, 0, ?)
-        """,
-        (user["id"], token_hash, expires_at, now_str()),
-    )
-    conn.commit()
-    conn.close()
-    return user, raw_token
 
 
 def is_reset_token_valid(raw_token: str) -> bool:
@@ -1351,15 +1398,17 @@ def get_user_orders_and_repairs(phone_raw: str) -> dict:
     if not norm:
         return {"orders": [], "repairs": []}
     conn = get_conn()
-    order_rows = conn.execute(
-        "SELECT * FROM orders WHERE phone = ? OR phone LIKE ? ORDER BY id DESC LIMIT 100",
-        (norm, f"%{norm}"),
-    ).fetchall()
-    repair_rows = conn.execute(
-        "SELECT * FROM custom_repairs WHERE phone = ? OR phone LIKE ? ORDER BY id DESC LIMIT 100",
-        (norm, f"%{norm}"),
-    ).fetchall()
-    conn.close()
+    try:
+        order_rows = conn.execute(
+            "SELECT * FROM orders WHERE phone = ? OR phone LIKE ? ORDER BY id DESC LIMIT 100",
+            (norm, f"%{norm}"),
+        ).fetchall()
+        repair_rows = conn.execute(
+            "SELECT * FROM custom_repairs WHERE phone = ? OR phone LIKE ? ORDER BY id DESC LIMIT 100",
+            (norm, f"%{norm}"),
+        ).fetchall()
+    finally:
+        conn.close()
 
     orders = []
     for r in order_rows:
@@ -1401,25 +1450,29 @@ def log_email(kind: str, to_email: str, provider: str, status: str, detail: str 
 def list_email_logs(limit: int = 25) -> list[dict]:
     init_db()
     conn = get_conn()
-    rows = [
-        dict(r)
-        for r in conn.execute("SELECT * FROM email_logs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-    ]
-    conn.close()
-    return rows
+    try:
+        rows = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM email_logs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        ]
+        return rows
+    finally:
+        conn.close()
 
 
 def list_users_admin(limit: int = 30) -> list[dict]:
     init_db()
     conn = get_conn()
-    rows = [
-        dict(r)
-        for r in conn.execute(
-            "SELECT id, full_name, phone, email, village_address, email_verified, created_at FROM users ORDER BY id DESC LIMIT ?",
-            (limit,),
-        ).fetchall()
-    ]
-    conn.close()
-    return rows
+    try:
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, full_name, phone, email, village_address, email_verified, created_at FROM users ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        ]
+        return rows
+    finally:
+        conn.close()
 
 

@@ -7,6 +7,6 @@ services:
     healthCheckPath: /health
     envVars:
       - key: KALIKADEVI_ADMIN_PIN
-        value: "9980"
+        sync: false
       - key: DATABASE_URL
         sync: false

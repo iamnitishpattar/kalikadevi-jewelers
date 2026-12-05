@@ -209,6 +209,14 @@ class SecurityAndSessionMiddleware:
                     defaults.append((b"strict-transport-security", b"max-age=31536000; includeSubDomains"))
                 if path.startswith("/static/"):
                     defaults.append((b"cache-control", b"public, max-age=604800"))
+                elif (
+                    path in ("/admin", "/account", "/login", "/signup", "/forgot-password", "/reset-password", "/logout")
+                    or path.startswith("/admin/")
+                    or path.startswith("/account/")
+                    or path.startswith("/api/")
+                ):
+                    defaults.append((b"cache-control", b"no-store, private"))
+                    defaults.append((b"pragma", b"no-cache"))
                 for k, v in defaults:
                     if k not in existing:
                         hdrs.append((k, v))
@@ -667,10 +675,10 @@ def admin_save_wa_settings(
     if not _is_valid_admin_session(kj_admin):
         raise HTTPException(status_code=401, detail="Unauthorized")
     if whatsapp_token.strip():
-        db.set_setting("whatsapp_token", whatsapp_token.strip())
-    db.set_setting("whatsapp_phone_id", whatsapp_phone_id.strip())
-    db.set_setting("whatsapp_verify_token", whatsapp_verify_token.strip() or "kalikadevi9980")
-    db.set_setting("whatsapp_seller_phone", whatsapp_seller_phone.strip() or "919980084378")
+        db.set_setting("whatsapp_token", whatsapp_token.strip()[:400])
+    db.set_setting("whatsapp_phone_id", whatsapp_phone_id.strip()[:40])
+    db.set_setting("whatsapp_verify_token", (whatsapp_verify_token.strip() or "kalikadevi9980")[:80])
+    db.set_setting("whatsapp_seller_phone", (whatsapp_seller_phone.strip() or "919980084378")[:30])
     return RedirectResponse(url="/admin", status_code=303)
 
 
@@ -719,6 +727,8 @@ def whatsapp_webhook_verify(
 
 @app.post("/api/whatsapp/webhook")
 async def whatsapp_webhook_receive(request: Request, background_tasks: BackgroundTasks):
+    if not _check_rate_limit(_PUBLIC_HITS, "wa_wh:" + _client_ip(request), limit=60, window_sec=60):
+        raise HTTPException(status_code=429, detail="Rate limit exceeded")
     raw_body = await request.body()
     if len(raw_body) > 256_000:
         raise HTTPException(status_code=413, detail="Payload too large")
@@ -740,19 +750,26 @@ async def whatsapp_webhook_receive(request: Request, background_tasks: Backgroun
             contacts = {c.get("wa_id"): c.get("profile", {}).get("name", "") for c in val.get("contacts", [])}
             for msg in val.get("messages", []):
                 if msg.get("type") == "text":
-                    from_ph = msg.get("from", "")
-                    text_body = msg.get("text", {}).get("body", "")
-                    sender_name = contacts.get(from_ph, "")
-                    reply, seller_notice = whatsapp.handle_incoming_whatsapp_message(from_ph, sender_name, text_body)
-                    background_tasks.add_task(_dispatch_whatsapp, "WA-BOT", "buyer_chat", from_ph, reply)
-                    if seller_notice:
-                        background_tasks.add_task(_dispatch_whatsapp, "WA-ORDER", "seller", whatsapp.seller_phone(), seller_notice)
+                    from_ph = str(msg.get("from", ""))[:30]
+                    text_body = str(msg.get("text", {}).get("body", ""))[:1000]
+                    sender_name = str(contacts.get(from_ph, ""))[:80]
+                    try:
+                        reply, seller_notice = whatsapp.handle_incoming_whatsapp_message(from_ph, sender_name, text_body)
+                        background_tasks.add_task(_dispatch_whatsapp, "WA-BOT", "buyer_chat", from_ph, reply)
+                        if seller_notice:
+                            background_tasks.add_task(_dispatch_whatsapp, "WA-ORDER", "seller", whatsapp.seller_phone(), seller_notice)
+                    except Exception:
+                        pass
     return {"status": "ok"}
 
 
 @app.get("/api/products")
 def api_products(request: Request, category: str = "all", metal: str = "all", q: str = "", lang: str = "en"):
-    prods = db.list_products(category=category, metal=metal, query=q)
+    prods = db.list_products(
+        category=(category or "all")[:40],
+        metal=(metal or "all")[:40],
+        query=(q or "")[:100],
+    )
     is_logged_in = bool(getattr(request.state, "user", None))
     sp = whatsapp.seller_phone()
     for p in prods:
@@ -870,10 +887,13 @@ def api_create_custom_repair(payload: CustomRepairIn, request: Request, backgrou
 
 
 @app.get("/api/track")
-def api_track(q: str = ""):
-    if not q.strip():
+def api_track(request: Request, q: str = ""):
+    if not _check_rate_limit(_PUBLIC_HITS, "track:" + _client_ip(request), limit=30, window_sec=60):
+        raise HTTPException(status_code=429, detail="Too many lookups. Please wait a minute.")
+    clean = (q or "").strip()[:60]
+    if not clean:
         return {"orders": [], "repairs": []}
-    return db.track_by_query(q)
+    return db.track_by_query(clean)
 
 
 # ==============================================================================
@@ -1446,7 +1466,12 @@ def account_update(
     user = getattr(request.state, "user", None)
     if not user:
         return RedirectResponse(url="/login?next=/account", status_code=303)
-    ok, err_code = db.update_user_profile(user["id"], full_name, village_address, email)
+    ok, err_code = db.update_user_profile(
+        user["id"],
+        full_name[:120],
+        village_address[:250],
+        email[:180],
+    )
     if not ok:
         return RedirectResponse(url=f"/account?err={err_code or 'server_error'}", status_code=303)
     return RedirectResponse(url="/account?msg=profile_updated", status_code=303)
@@ -1503,8 +1528,8 @@ def admin_save_email_settings(
     if provider not in ("google_script", "brevo", "resend", "gmail_smtp"):
         provider = "google_script"
     db.set_setting("email_provider", provider)
-    db.set_setting("email_from", email_from.strip())
-    clean_key = email_api_key.strip()
+    db.set_setting("email_from", email_from.strip()[:250])
+    clean_key = email_api_key.strip()[:300]
     if clean_key and not clean_key.startswith("••••"):
         db.set_setting("email_api_key", clean_key)
     return RedirectResponse(url="/admin#email-settings-box", status_code=303)
