@@ -759,3 +759,162 @@ body:not(.dark-mode) .nav-divider {
     flex-shrink: 0;
   }
 }
+
+/* Ease-of-use enhancements */
+.search-input-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.search-input-wrap input {
+  padding-right: 2.1em !important;
+}
+
+.search-clear-btn[hidden],
+.clear-cart-btn[hidden],
+.floating-cart-bar[hidden] {
+  display: none !important;
+}
+
+.search-clear-btn {
+  position: absolute;
+  right: 0.45em;
+  background: transparent;
+  border: none;
+  color: #888;
+  font-size: 1.25rem;
+  line-height: 1;
+  padding: 0.15em 0.3em;
+  cursor: pointer;
+}
+
+.search-clear-btn:hover {
+  color: var(--primary);
+}
+
+.grid-cat-link {
+  cursor: pointer;
+  display: block;
+  text-decoration: none;
+}
+
+.clear-cart-btn {
+  background: transparent;
+  border: 1px solid rgba(250, 32, 68, 0.55);
+  color: #fa2044;
+  border-radius: 0.25em;
+  padding: 0.35em 0.75em;
+  font-size: 0.75em;
+  font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+  cursor: pointer;
+}
+
+.clear-cart-btn:hover {
+  background: #fa2044;
+  color: #fff;
+}
+
+.cart-remove-btn {
+  color: #fa2044;
+  border-color: rgba(250, 32, 68, 0.45);
+}
+
+.upi-copy-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6em;
+  padding: 0.65em 0.9em;
+  border-radius: 0.3em;
+  border: 1px solid rgba(232, 186, 68, 0.55);
+  background: rgba(232, 186, 68, 0.12);
+  font-size: 0.8em;
+}
+
+.copy-upi-btn {
+  background: rgba(232, 186, 68, 0.22);
+  border: 1px solid rgba(232, 186, 68, 0.75);
+  color: #f6d57a;
+  border-radius: 0.25em;
+  padding: 0.35em 0.75em;
+  font-size: 0.9em;
+  font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+  cursor: pointer;
+}
+
+body:not(.dark-mode) .copy-upi-btn {
+  color: #6b4700;
+}
+
+.track-code-link {
+  color: var(--primary);
+  font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+  text-decoration: none;
+}
+
+.track-code-link:hover {
+  text-decoration: underline;
+}
+
+.footer-maps-link {
+  color: #f6d57a !important;
+  text-decoration: underline;
+  font-size: 0.9em;
+}
+
+.floating-cart-bar {
+  position: fixed;
+  left: 14px;
+  bottom: 14px;
+  z-index: 900;
+  display: inline-flex;
+  align-items: center;
+  background: #fa2044;
+  color: #ffffff !important;
+  text-decoration: none;
+  padding: 10px 14px;
+  border-radius: 999px;
+  font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+  font-size: 0.82rem;
+  box-shadow: 0 8px 24px rgba(250, 32, 68, 0.45);
+  max-width: calc(100vw - 165px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.floating-wa-btn {
+  position: fixed;
+  right: 14px;
+  bottom: 14px;
+  z-index: 900;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #1a9e52;
+  color: #ffffff !important;
+  text-decoration: none;
+  padding: 10px 14px;
+  border-radius: 999px;
+  font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+  font-size: 0.82rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+}
+
+.floating-wa-btn:hover {
+  background: #158443;
+}
+
+@media (max-width: 420px) {
+  .floating-wa-btn span {
+    display: none;
+  }
+  .floating-wa-btn {
+    padding: 12px;
+  }
+  .floating-cart-bar {
+    max-width: calc(100vw - 76px);
+  }
+}

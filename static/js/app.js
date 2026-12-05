@@ -158,7 +158,40 @@
         });
     });
 
-    if (searchInput) searchInput.addEventListener("input", () => reloadCatalog());
+    document.querySelectorAll(".grid-cat-link").forEach((tile) => {
+        tile.addEventListener("click", (e) => {
+            const targetCat = tile.dataset.catJump;
+            if (!targetCat) return;
+            const matchTab = document.querySelector(`#category-tabs .cat-tab[data-cat="${targetCat}"]`);
+            if (matchTab) {
+                e.preventDefault();
+                document.querySelectorAll("#category-tabs .cat-tab").forEach((t) => t.classList.remove("active"));
+                matchTab.classList.add("active");
+                currentCat = targetCat;
+                reloadCatalog();
+                const sec = document.getElementById("order-catalog");
+                if (sec) sec.scrollIntoView({ behavior: "smooth" });
+            }
+        });
+    });
+
+    const searchClearBtn = document.getElementById("catalog-search-clear");
+    let searchDebounceTimer = null;
+    if (searchInput) {
+        searchInput.addEventListener("input", () => {
+            if (searchClearBtn) searchClearBtn.hidden = !searchInput.value;
+            clearTimeout(searchDebounceTimer);
+            searchDebounceTimer = setTimeout(() => reloadCatalog(), 250);
+        });
+    }
+    if (searchClearBtn && searchInput) {
+        searchClearBtn.addEventListener("click", () => {
+            searchInput.value = "";
+            searchClearBtn.hidden = true;
+            reloadCatalog();
+            searchInput.focus();
+        });
+    }
     if (metalSelect) metalSelect.addEventListener("change", () => reloadCatalog());
 
     // 5. Cart State & Checkout
@@ -175,11 +208,46 @@
         renderCart();
     }
 
+    const floatingCartBar = document.getElementById("floating-cart-bar");
+    const floatingCartCount = document.getElementById("floating-cart-count");
+    const floatingCartTotal = document.getElementById("floating-cart-total");
+    const clearCartBtn = document.getElementById("clear-cart-btn");
+    const cartSectionEl = document.getElementById("cart-section");
+    let isCartSectionVisible = false;
+
+    function syncFloatingCartBar(totalQty, grandTotal) {
+        if (!floatingCartBar) return;
+        if (floatingCartCount) floatingCartCount.textContent = String(totalQty);
+        if (floatingCartTotal) floatingCartTotal.textContent = fmtINR(grandTotal);
+        floatingCartBar.hidden = totalQty <= 0 || isCartSectionVisible;
+    }
+
+    if (floatingCartBar && cartSectionEl && "IntersectionObserver" in window) {
+        const cartObs = new IntersectionObserver(
+            (entries) => {
+                isCartSectionVisible = entries.some((en) => en.isIntersecting);
+                const c = getCart();
+                const qty = c.reduce((acc, i) => acc + Number(i.quantity || 0), 0);
+                const tot = c.reduce((acc, i) => acc + Number(i.price || 0) * Number(i.quantity || 0), 0);
+                syncFloatingCartBar(qty, tot);
+            },
+            { threshold: 0.1 }
+        );
+        cartObs.observe(cartSectionEl);
+    }
+
+    if (clearCartBtn) {
+        clearCartBtn.addEventListener("click", () => saveCart([]));
+    }
+
     function renderCart() {
         const cart = getCart();
         const navCount = document.getElementById("nav-cart-count");
-        const totalQty = cart.reduce((acc, i) => acc + i.quantity, 0);
+        const totalQty = cart.reduce((acc, i) => acc + Number(i.quantity || 0), 0);
+        const computedTotal = cart.reduce((acc, i) => acc + Number(i.price || 0) * Number(i.quantity || 0), 0);
         if (navCount) navCount.textContent = String(totalQty);
+        if (clearCartBtn) clearCartBtn.hidden = cart.length === 0;
+        syncFloatingCartBar(totalQty, computedTotal);
 
         const box = document.getElementById("cart-items-box");
         const totalRow = document.getElementById("cart-total-row");
@@ -203,11 +271,12 @@
                         <strong>${esc(item.name)}</strong><br>
                         <small>${esc(item.metal)} • ${item.weight}g • ${fmtINR(item.price)}</small>
                     </div>
-                    <div style="display:flex; align-items:center; gap:0.5em;">
-                        <button type="button" class="qty-btn" data-idx="${idx}" data-delta="-1">-</button>
+                    <div style="display:flex; align-items:center; gap:0.45em;">
+                        <button type="button" class="qty-btn" data-idx="${idx}" data-delta="-1" aria-label="Decrease quantity">-</button>
                         <span>${item.quantity}</span>
-                        <button type="button" class="qty-btn" data-idx="${idx}" data-delta="1">+</button>
-                        <strong>${fmtINR(sub)}</strong>
+                        <button type="button" class="qty-btn" data-idx="${idx}" data-delta="1" aria-label="Increase quantity">+</button>
+                        <strong style="min-width:4.5em; text-align:right;">${fmtINR(sub)}</strong>
+                        <button type="button" class="qty-btn cart-remove-btn" data-remove="${idx}" aria-label="Remove item">&times;</button>
                     </div>
                 </div>`;
             })
@@ -216,7 +285,7 @@
         if (totalRow) totalRow.style.display = "block";
         if (totalVal) totalVal.textContent = fmtINR(grandTotal);
 
-        box.querySelectorAll(".qty-btn").forEach((btn) => {
+        box.querySelectorAll(".qty-btn[data-delta]").forEach((btn) => {
             btn.addEventListener("click", () => {
                 const idx = Number(btn.dataset.idx);
                 const delta = Number(btn.dataset.delta);
@@ -224,6 +293,16 @@
                 if (!c[idx]) return;
                 c[idx].quantity += delta;
                 if (c[idx].quantity <= 0) c.splice(idx, 1);
+                saveCart(c);
+            });
+        });
+
+        box.querySelectorAll(".cart-remove-btn[data-remove]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                const idx = Number(btn.dataset.remove);
+                const c = getCart();
+                if (!c[idx]) return;
+                c.splice(idx, 1);
                 saveCart(c);
             });
         });
@@ -258,7 +337,7 @@
     bindAddToCartButtons();
     renderCart();
 
-    // Advance Payment Fields Visibility
+    // Advance Payment Fields Visibility + 1-Tap UPI Number Copy
     const coPayment = document.getElementById("co-payment");
     if (coPayment) {
         const toggleAdv = () => {
@@ -269,6 +348,50 @@
         };
         coPayment.addEventListener("change", toggleAdv);
         toggleAdv();
+    }
+
+    const copyUpiBtn = document.getElementById("copy-upi-btn");
+    if (copyUpiBtn) {
+        copyUpiBtn.addEventListener("click", async () => {
+            const num = "9980084378";
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(num);
+                } else {
+                    const tmp = document.createElement("textarea");
+                    tmp.value = num;
+                    document.body.appendChild(tmp);
+                    tmp.select();
+                    document.execCommand("copy");
+                    document.body.removeChild(tmp);
+                }
+                copyUpiBtn.textContent = copyUpiBtn.dataset.copied || "Copied!";
+                setTimeout(() => {
+                    copyUpiBtn.textContent = copyUpiBtn.dataset.copy || "Copy 9980084378";
+                }, 1600);
+            } catch (_) {}
+        });
+    }
+
+    async function runWithSubmitGuard(form, resBox, task) {
+        const submitBtn = form ? form.querySelector('button[type="submit"]') : null;
+        const prevText = submitBtn ? submitBtn.textContent : "";
+        if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.textContent = T.ux_submitting || "Submitting...";
+        }
+        try {
+            await task();
+        } catch (_) {
+            if (resBox) {
+                resBox.innerHTML = `<div class="alert-box">${LANG === "kn" ? "ನೆಟ್‌ವರ್ಕ್ ದೋಷ. ದಯವಿಟ್ಟು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ." : "Network error. Please check your connection and try again."}</div>`;
+            }
+        } finally {
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.textContent = prevText;
+            }
+        }
     }
 
     // Direct Cart -> WhatsApp Order (even without filling full checkout)
@@ -307,50 +430,52 @@
                 resBox.innerHTML = `<div class="alert-box">${esc(T.cart_empty)}</div>`;
                 return;
             }
-            const payload = {
-                customer_name: document.getElementById("co-name").value,
-                phone: document.getElementById("co-phone").value,
-                village_address: document.getElementById("co-village").value,
-                payment_mode: document.getElementById("co-payment").value,
-                delivery_mode: document.getElementById("co-delivery").value,
-                advance_amount: Number(document.getElementById("co-adv-amt").value || 0),
-                advance_ref: document.getElementById("co-adv-ref").value || "",
-                notes: document.getElementById("co-notes").value || "",
-                items: cart.map((i) => ({ product_id: i.product_id, quantity: i.quantity })),
-            };
-            const res = await fetch("/api/orders", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload),
+            await runWithSubmitGuard(coForm, resBox, async () => {
+                const payload = {
+                    customer_name: document.getElementById("co-name").value,
+                    phone: document.getElementById("co-phone").value,
+                    village_address: document.getElementById("co-village").value,
+                    payment_mode: document.getElementById("co-payment").value,
+                    delivery_mode: document.getElementById("co-delivery").value,
+                    advance_amount: Number(document.getElementById("co-adv-amt").value || 0),
+                    advance_ref: document.getElementById("co-adv-ref").value || "",
+                    notes: document.getElementById("co-notes").value || "",
+                    items: cart.map((i) => ({ product_id: i.product_id, quantity: i.quantity })),
+                };
+                const res = await fetch("/api/orders", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload),
+                });
+                const data = await res.json();
+                if (res.status === 401) {
+                    window.location.href = "/login?next=/#cart-section";
+                    return;
+                }
+                if (!res.ok) {
+                    resBox.innerHTML = `<div class="alert-box">${esc(data.detail || "Order failed")}</div>`;
+                    return;
+                }
+                const o = data.order;
+                const wa = data.whatsapp || {};
+                const sellerUrl = wa.seller_wa_url || `https://wa.me/919980084378`;
+                const autoMsg = wa.auto_enabled
+                    ? (LANG === "kn" ? "ನಿಮ್ಮ ಮತ್ತು ಅಂಗಡಿಯ WhatsApp ಸಂಖ್ಯೆಗೆ ಸ್ವಯಂಚಾಲಿತ ದೃಢೀಕರಣ ಕಳುಹಿಸಲಾಗಿದೆ." : "Automatic WhatsApp confirmation sent to both Buyer and Seller (9980084378).")
+                    : (LANG === "kn" ? "ಉಮೇಶ್ ಪತ್ತಾರ್ (9980084378) ಅವರಿಗೆ WhatsApp ಮೂಲಕ ದೃಢೀಕರಣ ಕಳುಹಿಸಲು ಕೆಳಗಿನ ಬಟನ್ ಒತ್ತಿರಿ." : "Tap below to send your order receipt directly to Umesh Pattar on WhatsApp (9980084378).");
+                localStorage.removeItem("kj_cart");
+                renderCart();
+                coForm.reset();
+                resBox.innerHTML = `
+                    <div class="alert-box alert-success">
+                        <strong>${LANG === "kn" ? "ಆರ್ಡರ್ ದೃಢೀಕರಿಸಲಾಗಿದೆ!" : "Order Confirmed!"}</strong><br>
+                        Order ID: <strong>${esc(o.order_code)}</strong> | Est. Total: <strong>${fmtINR(o.estimated_total)}</strong><br>
+                        <p style="margin:0.5em 0;">${esc(autoMsg)}</p>
+                        <div style="margin-top:0.6em; display:flex; gap:0.8em; flex-wrap:wrap; align-items:center;">
+                            <a class="button-solid" style="margin:0;" href="${esc(sellerUrl)}" target="_blank" rel="noopener">${LANG === "kn" ? "WhatsApp ನಲ್ಲಿ ಕಳುಹಿಸಿ" : "Confirm via WhatsApp (9980084378)"}</a>
+                            <a class="button-outline-red" href="/track?q=${encodeURIComponent(o.order_code)}">${esc(T.nav_track)}</a>
+                        </div>
+                    </div>`;
             });
-            const data = await res.json();
-            if (res.status === 401) {
-                window.location.href = "/login?next=/#cart-section";
-                return;
-            }
-            if (!res.ok) {
-                resBox.innerHTML = `<div class="alert-box">${esc(data.detail || "Order failed")}</div>`;
-                return;
-            }
-            const o = data.order;
-            const wa = data.whatsapp || {};
-            const sellerUrl = wa.seller_wa_url || `https://wa.me/919980084378`;
-            const autoMsg = wa.auto_enabled
-                ? (LANG === "kn" ? "ನಿಮ್ಮ ಮತ್ತು ಅಂಗಡಿಯ WhatsApp ಸಂಖ್ಯೆಗೆ ಸ್ವಯಂಚಾಲಿತ ದೃಢೀಕರಣ ಕಳುಹಿಸಲಾಗಿದೆ." : "Automatic WhatsApp confirmation sent to both Buyer and Seller (9980084378).")
-                : (LANG === "kn" ? "ಉಮೇಶ್ ಪತ್ತಾರ್ (9980084378) ಅವರಿಗೆ WhatsApp ಮೂಲಕ ದೃಢೀಕರಣ ಕಳುಹಿಸಲು ಕೆಳಗಿನ ಬಟನ್ ಒತ್ತಿರಿ." : "Tap below to send your order receipt directly to Umesh Pattar on WhatsApp (9980084378).");
-            localStorage.removeItem("kj_cart");
-            renderCart();
-            coForm.reset();
-            resBox.innerHTML = `
-                <div class="alert-box">
-                    <strong>${LANG === "kn" ? "ಆರ್ಡರ್ ದೃಢೀಕರಿಸಲಾಗಿದೆ!" : "Order Confirmed!"}</strong><br>
-                    Order ID: <strong>${esc(o.order_code)}</strong> | Est. Total: <strong>${fmtINR(o.estimated_total)}</strong><br>
-                    <p style="margin:0.5em 0;">${esc(autoMsg)}</p>
-                    <div style="margin-top:0.6em; display:flex; gap:0.8em; flex-wrap:wrap; align-items:center;">
-                        <a class="button-solid" style="margin:0;" href="${esc(sellerUrl)}" target="_blank" rel="noopener">${LANG === "kn" ? "WhatsApp ನಲ್ಲಿ ಕಳುಹಿಸಿ" : "Confirm via WhatsApp (9980084378)"}</a>
-                        <a class="button-outline-red" href="/track?q=${encodeURIComponent(o.order_code)}">${esc(T.nav_track)}</a>
-                    </div>
-                </div>`;
         });
     }
 
@@ -360,48 +485,50 @@
         repForm.addEventListener("submit", async (e) => {
             e.preventDefault();
             const resBox = document.getElementById("repair-result");
-            const payload = {
-                request_type: document.getElementById("req-type").value,
-                payment_mode: document.getElementById("req-payment").value,
-                customer_name: document.getElementById("req-name").value,
-                phone: document.getElementById("req-phone").value,
-                village_address: document.getElementById("req-village").value,
-                ornament_type: document.getElementById("req-ornament").value,
-                metal: document.getElementById("req-metal").value,
-                approx_weight: document.getElementById("req-weight").value,
-                description: document.getElementById("req-desc").value,
-            };
-            const res = await fetch("/api/custom-repairs", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload),
+            await runWithSubmitGuard(repForm, resBox, async () => {
+                const payload = {
+                    request_type: document.getElementById("req-type").value,
+                    payment_mode: document.getElementById("req-payment").value,
+                    customer_name: document.getElementById("req-name").value,
+                    phone: document.getElementById("req-phone").value,
+                    village_address: document.getElementById("req-village").value,
+                    ornament_type: document.getElementById("req-ornament").value,
+                    metal: document.getElementById("req-metal").value,
+                    approx_weight: document.getElementById("req-weight").value,
+                    description: document.getElementById("req-desc").value,
+                };
+                const res = await fetch("/api/custom-repairs", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload),
+                });
+                const data = await res.json();
+                if (res.status === 401) {
+                    window.location.href = "/login?next=/#custom-repair";
+                    return;
+                }
+                if (!res.ok) {
+                    resBox.innerHTML = `<div class="alert-box">${esc(data.detail || "Request failed")}</div>`;
+                    return;
+                }
+                const r = data.request;
+                const wa = data.whatsapp || {};
+                const sellerUrl = wa.seller_wa_url || `https://wa.me/919980084378`;
+                const autoMsg = wa.auto_enabled
+                    ? (LANG === "kn" ? "ನಿಮ್ಮ ಮತ್ತು ಅಂಗಡಿಯ WhatsApp ಸಂಖ್ಯೆಗೆ ಸ್ವಯಂಚಾಲಿತ ದೃಢೀಕರಣ ಕಳುಹಿಸಲಾಗಿದೆ." : "Automatic WhatsApp confirmation sent to both Buyer and Seller (9980084378).")
+                    : (LANG === "kn" ? "ಉಮೇಶ್ ಪತ್ತಾರ್ (9980084378) ಅವರಿಗೆ WhatsApp ಮೂಲಕ ಕಳುಹಿಸಲು ಕೆಳಗಿನ ಬಟನ್ ಒತ್ತಿರಿ." : "Tap below to send your repair/custom details directly to Umesh Pattar on WhatsApp.");
+                repForm.reset();
+                resBox.innerHTML = `
+                    <div class="alert-box alert-success">
+                        <strong>${LANG === "kn" ? "ವಿನಂತಿ ಸ್ವೀಕರಿಸಲಾಗಿದೆ!" : "Request Submitted!"}</strong><br>
+                        Request ID: <strong>${esc(r.request_code)}</strong><br>
+                        <p style="margin:0.5em 0;">${esc(autoMsg)}</p>
+                        <div style="margin-top:0.6em; display:flex; gap:0.8em; flex-wrap:wrap; align-items:center;">
+                            <a class="button-solid" style="margin:0;" href="${esc(sellerUrl)}" target="_blank" rel="noopener">${LANG === "kn" ? "WhatsApp ನಲ್ಲಿ ಕಳುಹಿಸಿ" : "Send on WhatsApp (9980084378)"}</a>
+                            <a class="button-outline-red" href="/track?q=${encodeURIComponent(r.request_code)}">${esc(T.nav_track)}</a>
+                        </div>
+                    </div>`;
             });
-            const data = await res.json();
-            if (res.status === 401) {
-                window.location.href = "/login?next=/#custom-repair";
-                return;
-            }
-            if (!res.ok) {
-                resBox.innerHTML = `<div class="alert-box">${esc(data.detail || "Request failed")}</div>`;
-                return;
-            }
-            const r = data.request;
-            const wa = data.whatsapp || {};
-            const sellerUrl = wa.seller_wa_url || `https://wa.me/919980084378`;
-            const autoMsg = wa.auto_enabled
-                ? (LANG === "kn" ? "ನಿಮ್ಮ ಮತ್ತು ಅಂಗಡಿಯ WhatsApp ಸಂಖ್ಯೆಗೆ ಸ್ವಯಂಚಾಲಿತ ದೃಢೀಕರಣ ಕಳುಹಿಸಲಾಗಿದೆ." : "Automatic WhatsApp confirmation sent to both Buyer and Seller (9980084378).")
-                : (LANG === "kn" ? "ಉಮೇಶ್ ಪತ್ತಾರ್ (9980084378) ಅವರಿಗೆ WhatsApp ಮೂಲಕ ಕಳುಹಿಸಲು ಕೆಳಗಿನ ಬಟನ್ ಒತ್ತಿರಿ." : "Tap below to send your repair/custom details directly to Umesh Pattar on WhatsApp.");
-            repForm.reset();
-            resBox.innerHTML = `
-                <div class="alert-box">
-                    <strong>${LANG === "kn" ? "ವಿನಂತಿ ಸ್ವೀಕರಿಸಲಾಗಿದೆ!" : "Request Submitted!"}</strong><br>
-                    Request ID: <strong>${esc(r.request_code)}</strong><br>
-                    <p style="margin:0.5em 0;">${esc(autoMsg)}</p>
-                    <div style="margin-top:0.6em; display:flex; gap:0.8em; flex-wrap:wrap; align-items:center;">
-                        <a class="button-solid" style="margin:0;" href="${esc(sellerUrl)}" target="_blank" rel="noopener">${LANG === "kn" ? "WhatsApp ನಲ್ಲಿ ಕಳುಹಿಸಿ" : "Send on WhatsApp (9980084378)"}</a>
-                        <a class="button-outline-red" href="/track?q=${encodeURIComponent(r.request_code)}">${esc(T.nav_track)}</a>
-                    </div>
-                </div>`;
         });
     }
 
@@ -412,6 +539,10 @@
 
     async function runTrack(queryVal) {
         if (!trackResults || !queryVal) return;
+        const payLabels = { pay_at_shop: T.pay_shop || "Pay at Shop", advance_booking: T.pay_advance || "Booking with Advance" };
+        const delLabels = { shop_pickup: T.del_pickup || "Pickup at Shop", local_delivery: T.del_local || "Local Delivery" };
+        const reqTypeLabels = { repair: T.req_type_repair || "Jewellery Repair", custom_design: T.req_type_custom || "Custom Ornament Design" };
+
         const res = await fetch("/api/track?q=" + encodeURIComponent(queryVal));
         const data = await res.json();
         const orders = data.orders || [];
@@ -428,25 +559,28 @@
             const itemsList = (o.items || [])
                 .map((it) => `<li>${esc(LANG === "kn" ? it.name_kn : it.name_en)} × ${it.quantity} — ${fmtINR(it.line_total)}</li>`)
                 .join("");
+            const payText = payLabels[o.payment_mode] || o.payment_mode;
+            const delText = delLabels[o.delivery_mode] || o.delivery_mode;
             html += `
             <div class="alert-box">
                 <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:0.5em;">
                     <strong>Order ${esc(o.order_code)} (${esc(o.customer_name)})</strong>
                     <span class="status-badge">${esc(statusMap[o.status] || o.status)}</span>
                 </div>
-                <p style="margin:0.4em 0;">${esc(o.payment_mode)} | ${esc(o.delivery_mode)} | Est. Total: <strong>${fmtINR(o.estimated_total)}</strong></p>
+                <p style="margin:0.4em 0;">${esc(payText)} | ${esc(delText)} | ${esc(T.est_total_label || "Est. Total:")} <strong>${fmtINR(o.estimated_total)}</strong></p>
                 <ul style="margin:0.3em 0 0 1.2em; padding:0;">${itemsList}</ul>
             </div>`;
         });
 
         repairs.forEach((r) => {
+            const typeText = reqTypeLabels[r.request_type] || r.request_type;
             html += `
             <div class="alert-box">
                 <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:0.5em;">
                     <strong>Request ${esc(r.request_code)} — ${esc(r.ornament_type)}</strong>
                     <span class="status-badge">${esc(statusMap[r.status] || r.status)}</span>
                 </div>
-                <p style="margin:0.4em 0;">${esc(r.request_type)} | ${esc(r.metal)} (${esc(r.approx_weight)})<br>${esc(r.description)}</p>
+                <p style="margin:0.4em 0;">${esc(typeText)} | ${esc(r.metal)}${r.approx_weight ? ` (${esc(r.approx_weight)})` : ""}<br>${esc(r.description)}</p>
             </div>`;
         });
         trackResults.innerHTML = html;

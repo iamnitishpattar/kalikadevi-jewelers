@@ -74,12 +74,13 @@
                     </form>
                     <form method="post" action="/account/verify-otp" style="display:flex; gap:0.5em; align-items:flex-end; flex-wrap:wrap; margin:0;">
                         <div class="field-group">
-                            <label for="otp-code">6-Digit Email OTP</label>
+                            <label for="otp-code">{{ t.ux_otp_label }}</label>
                             <input type="text" id="otp-code" name="otp" maxlength="6" inputmode="numeric" placeholder="123456" style="width:9em;" required>
                         </div>
                         <button type="submit" class="button-solid">{{ t.auth_verify_otp_btn }}</button>
                     </form>
                 </div>
+                <small style="display:block; margin-top:0.45em; font-size:0.75em; opacity:0.8;">{{ t.ux_otp_hint }}</small>
             </div>
             {% endif %}
         </div>
@@ -91,17 +92,17 @@
                 <table class="admin-table">
                     <thead>
                         <tr>
-                            <th>Code</th>
-                            <th>Items</th>
-                            <th>Est. Total</th>
-                            <th>Status</th>
-                            <th>Date</th>
+                            <th>{{ t.ux_col_code }}</th>
+                            <th>{{ t.ux_col_items }}</th>
+                            <th>{{ t.ux_col_total }}</th>
+                            <th>{{ t.ux_col_status }}</th>
+                            <th>{{ t.ux_col_date }}</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for o in orders %}
                         <tr>
-                            <td><strong>{{ o.order_code }}</strong></td>
+                            <td><a class="track-code-link" href="/track?q={{ o.order_code }}">{{ o.order_code }} ↗</a></td>
                             <td>
                                 {% for it in o['items'] %}
                                     <div>{{ it.name_kn if lang == 'kn' else it.name_en }} × {{ it.quantity }} ({{ it.weight_grams }}g)</div>
@@ -127,17 +128,17 @@
                 <table class="admin-table">
                     <thead>
                         <tr>
-                            <th>Code</th>
-                            <th>Type / Ornament</th>
-                            <th>Metal / Weight</th>
-                            <th>Status</th>
-                            <th>Date</th>
+                            <th>{{ t.ux_col_code }}</th>
+                            <th>{{ t.ux_col_type }}</th>
+                            <th>{{ t.ux_col_metal }}</th>
+                            <th>{{ t.ux_col_status }}</th>
+                            <th>{{ t.ux_col_date }}</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for r in repairs %}
                         <tr>
-                            <td><strong>{{ r.request_code }}</strong></td>
+                            <td><a class="track-code-link" href="/track?q={{ r.request_code }}">{{ r.request_code }} ↗</a></td>
                             <td>{{ r.request_type|title }} — {{ r.ornament_type }}</td>
                             <td>{{ r.metal }}{% if r.approx_weight %} ({{ r.approx_weight }}g){% endif %}</td>
                             <td><span class="status-badge">{{ t.status_labels.get(r.status, r.status) }}</span></td>

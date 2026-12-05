@@ -152,12 +152,12 @@
         <p style="max-width: 38em; margin: auto;">{{ t.portfolio_desc }}</p>
 
         <div class="grid">
-            <div class="grid-item"><img loading="lazy" src="/static/images/ornament-mangalsutra.jpg" alt="Mangalsutra"><span class="grid-caption">{{ 'ಮಾಂಗಲ್ಯಸೂತ್ರ' if lang == 'kn' else '22K Mangalsutra' }}</span></div>
-            <div class="grid-item"><img loading="lazy" src="/static/images/ornament-necklace.jpg" alt="Bridal Haar"><span class="grid-caption">{{ 'ಮದುವೆ ಹಾರ' if lang == 'kn' else 'Bridal Temple Haar' }}</span></div>
-            <div class="grid-item"><img loading="lazy" src="/static/images/ornament-bangles.jpg" alt="Gold Bangles"><span class="grid-caption">{{ 'ಚಿನ್ನದ ಬಳೆಗಳು' if lang == 'kn' else 'Hand-Carved Bangles' }}</span></div>
-            <div class="grid-item"><img loading="lazy" src="/static/images/ornament-earrings.jpg" alt="Jhumkas"><span class="grid-caption">{{ 'ಜುಮುಕಿ ಓಲೆಗಳು' if lang == 'kn' else 'Gold Jhumkas' }}</span></div>
-            <div class="grid-item"><img loading="lazy" src="/static/images/ornament-rings.jpg" alt="Gold Rings"><span class="grid-caption">{{ 'ಚಿನ್ನದ ಉಂಗುರಗಳು' if lang == 'kn' else 'Gold Rings' }}</span></div>
-            <div class="grid-item"><img loading="lazy" src="/static/images/ornament-silver.jpg" alt="Silver Payal & Pooja"><span class="grid-caption">{{ 'ಬೆಳ್ಳಿ ಕಾಲ್ಗೆಜ್ಜೆ ಮತ್ತು ಪೂಜಾ' if lang == 'kn' else '925 Silver & Pooja' }}</span></div>
+            <a href="#order-catalog" class="grid-item grid-cat-link" data-cat-jump="mangalsutra"><img loading="lazy" src="/static/images/ornament-mangalsutra.jpg" alt="Mangalsutra"><span class="grid-caption">{{ 'ಮಾಂಗಲ್ಯಸೂತ್ರ' if lang == 'kn' else '22K Mangalsutra' }}</span></a>
+            <a href="#order-catalog" class="grid-item grid-cat-link" data-cat-jump="necklace"><img loading="lazy" src="/static/images/ornament-necklace.jpg" alt="Bridal Haar"><span class="grid-caption">{{ 'ಮದುವೆ ಹಾರ' if lang == 'kn' else 'Bridal Temple Haar' }}</span></a>
+            <a href="#order-catalog" class="grid-item grid-cat-link" data-cat-jump="bangles"><img loading="lazy" src="/static/images/ornament-bangles.jpg" alt="Gold Bangles"><span class="grid-caption">{{ 'ಚಿನ್ನದ ಬಳೆಗಳು' if lang == 'kn' else 'Hand-Carved Bangles' }}</span></a>
+            <a href="#order-catalog" class="grid-item grid-cat-link" data-cat-jump="earrings"><img loading="lazy" src="/static/images/ornament-earrings.jpg" alt="Jhumkas"><span class="grid-caption">{{ 'ಜುಮುಕಿ ಓಲೆಗಳು' if lang == 'kn' else 'Gold Jhumkas' }}</span></a>
+            <a href="#order-catalog" class="grid-item grid-cat-link" data-cat-jump="rings"><img loading="lazy" src="/static/images/ornament-rings.jpg" alt="Gold Rings"><span class="grid-caption">{{ 'ಚಿನ್ನದ ಉಂಗುರಗಳು' if lang == 'kn' else 'Gold Rings' }}</span></a>
+            <a href="#order-catalog" class="grid-item grid-cat-link" data-cat-jump="payal"><img loading="lazy" src="/static/images/ornament-silver.jpg" alt="Silver Payal & Pooja"><span class="grid-caption">{{ 'ಬೆಳ್ಳಿ ಕಾಲ್ಗೆಜ್ಜೆ ಮತ್ತು ಪೂಜಾ' if lang == 'kn' else '925 Silver & Pooja' }}</span></a>
         </div>
     </div>
 </section>
@@ -167,7 +167,10 @@
     <div class="container">
         <div class="catalog-controls">
             <div class="search-row">
-                <input type="text" id="catalog-search" placeholder="{{ t.filter_search }}">
+                <div class="search-input-wrap">
+                    <input type="text" id="catalog-search" placeholder="{{ t.filter_search }}">
+                    <button type="button" id="catalog-search-clear" class="search-clear-btn" aria-label="Clear search" hidden>&times;</button>
+                </div>
                 <select id="catalog-metal">
                     <option value="all">{{ t.filter_all_metals }}</option>
                     <option value="22K Gold">22K Gold</option>
@@ -229,7 +232,10 @@
 
         <!-- CART & ACCOUNT-VERIFIED CHECKOUT -->
         <div class="panel-box" id="cart-section">
-            <h2 style="margin-bottom: 0.6em;">{{ t.cart_title }}</h2>
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.6em; margin-bottom: 0.6em;">
+                <h2 style="margin:0;">{{ t.cart_title }}</h2>
+                <button type="button" id="clear-cart-btn" class="clear-cart-btn" hidden>{{ t.ux_clear_cart }}</button>
+            </div>
             <div id="cart-items-box">
                 <p>{{ t.cart_empty }}</p>
             </div>
@@ -245,7 +251,7 @@
                 </div>
                 <div class="field-group">
                     <label for="co-phone">{{ t.checkout_phone }}</label>
-                    <input id="co-phone" type="tel" required placeholder="91XXXXXXXX" value="{{ request.state.user.phone if request.state.user else '' }}">
+                    <input id="co-phone" type="tel" required placeholder="e.g. 9876543210" inputmode="numeric" value="{{ request.state.user.phone if request.state.user else '' }}">
                 </div>
                 <div class="field-group" style="grid-column: 1 / -1;">
                     <label for="co-village">{{ t.checkout_village }}</label>
@@ -264,6 +270,12 @@
                         <option value="shop_pickup">{{ t.del_pickup }}</option>
                         <option value="local_delivery">{{ t.del_local }}</option>
                     </select>
+                </div>
+                <div class="field-group advance-only advance-upi-box" style="display:none; grid-column: 1 / -1;">
+                    <div class="upi-copy-bar">
+                        <span>{{ t.ux_upi_title }} <strong>+91 99800 84378</strong> (Umesh Pattar)</span>
+                        <button type="button" id="copy-upi-btn" class="copy-upi-btn" data-copy="{{ t.ux_copy_num }}" data-copied="{{ t.ux_copied }}">{{ t.ux_copy_num }}</button>
+                    </div>
                 </div>
                 <div class="field-group advance-only" style="display:none;">
                     <label for="co-adv-amt">{{ t.adv_amount }}</label>
@@ -330,7 +342,7 @@
                 </div>
                 <div class="field-group">
                     <label for="req-phone">{{ t.checkout_phone }}</label>
-                    <input id="req-phone" type="tel" required value="{{ request.state.user.phone if request.state.user else '' }}">
+                    <input id="req-phone" type="tel" required placeholder="e.g. 9876543210" inputmode="numeric" value="{{ request.state.user.phone if request.state.user else '' }}">
                 </div>
                 <div class="field-group">
                     <label for="req-village">{{ t.checkout_village }}</label>
