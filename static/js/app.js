@@ -489,12 +489,18 @@
         const closeXBtn = document.getElementById("pwa-close-x");
         const descEl = document.getElementById("pwa-banner-desc");
         const footerBtn = document.getElementById("footer-install-btn");
-        if (!banner && !footerBtn) return;
+        const navDownloadBtn = document.getElementById("nav-download-btn");
+        const navDownloadLi = navDownloadBtn ? navDownloadBtn.closest(".nav-download-li") : null;
+        if (!banner && !footerBtn && !navDownloadBtn) return;
 
         const isStandalone =
             (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) ||
             window.navigator.standalone === true;
-        if (isStandalone || window.location.pathname.startsWith("/admin")) return;
+        if (isStandalone) {
+            if (navDownloadLi) navDownloadLi.hidden = true;
+            return;
+        }
+        const isAdminPage = window.location.pathname.startsWith("/admin");
 
         const DISMISS_KEY = "kj_pwa_dismissed_at";
         const DISMISS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -538,9 +544,13 @@
                 }
                 return;
             }
-            if (isIOSSafari && banner) {
-                if (descEl && window.T && window.T.pwa_ios_tip) {
-                    descEl.textContent = window.T.pwa_ios_tip;
+            if (banner) {
+                if (descEl) {
+                    if (isIOSSafari && window.T && window.T.pwa_ios_tip) {
+                        descEl.textContent = window.T.pwa_ios_tip;
+                    } else if (window.T && window.T.pwa_manual_tip) {
+                        descEl.textContent = window.T.pwa_manual_tip;
+                    }
                 }
                 if (installBtn) installBtn.hidden = true;
                 banner.hidden = false;
@@ -551,7 +561,7 @@
             e.preventDefault();
             deferredPrompt = e;
             if (footerBtn) footerBtn.hidden = false;
-            if (banner && !isDismissed()) {
+            if (!isAdminPage && banner && !isDismissed()) {
                 setTimeout(() => {
                     if (deferredPrompt && !isDismissed()) {
                         if (installBtn) installBtn.hidden = false;
@@ -563,7 +573,7 @@
 
         if (isIOSSafari) {
             if (footerBtn) footerBtn.hidden = false;
-            if (banner && !isDismissed()) {
+            if (!isAdminPage && banner && !isDismissed()) {
                 setTimeout(() => {
                     if (!isDismissed()) {
                         if (descEl && window.T && window.T.pwa_ios_tip) {
@@ -583,6 +593,15 @@
 
         if (installBtn) installBtn.addEventListener("click", triggerInstall);
         if (footerBtn) footerBtn.addEventListener("click", triggerInstall);
+        if (navDownloadBtn) {
+            navDownloadBtn.addEventListener("click", () => {
+                if (menuBtn && navMenu) {
+                    menuBtn.classList.remove("is-active");
+                    navMenu.classList.remove("open");
+                }
+                triggerInstall();
+            });
+        }
         if (dismissBtn) dismissBtn.addEventListener("click", closeBanner);
         if (closeXBtn) closeXBtn.addEventListener("click", closeBanner);
         if (banner) {
@@ -598,6 +617,7 @@
             deferredPrompt = null;
             if (banner) banner.hidden = true;
             if (footerBtn) footerBtn.hidden = true;
+            if (navDownloadLi) navDownloadLi.hidden = true;
         });
     })();
 })();

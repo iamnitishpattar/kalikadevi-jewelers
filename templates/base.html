@@ -14,12 +14,12 @@
         href="https://fonts.googleapis.com/css2?family=Noto+Sans+Kannada:wght@400;700&family=Roboto:wght@400;700&display=swap"
         rel="stylesheet">
 
-    <link rel="stylesheet" href="/static/css/animations.css?v=20261205b">
-    <link rel="stylesheet" href="/static/css/root.css?v=20261205b">
-    <link rel="stylesheet" href="/static/css/local.css?v=20261205b">
-    <link rel="stylesheet" href="/static/css/grid.css?v=20261205b">
-    <link rel="stylesheet" href="/static/css/dark.css?v=20261205b">
-    <link rel="stylesheet" href="/static/css/shop.css?v=20261205b">
+    <link rel="stylesheet" href="/static/css/animations.css?v=20261205c">
+    <link rel="stylesheet" href="/static/css/root.css?v=20261205c">
+    <link rel="stylesheet" href="/static/css/local.css?v=20261205c">
+    <link rel="stylesheet" href="/static/css/grid.css?v=20261205c">
+    <link rel="stylesheet" href="/static/css/dark.css?v=20261205c">
+    <link rel="stylesheet" href="/static/css/shop.css?v=20261205c">
     <link rel="manifest" href="/manifest.webmanifest">
     <meta name="theme-color" content="#121212">
     <meta name="mobile-web-app-capable" content="yes">
@@ -71,13 +71,20 @@
                         <li class="nav-li hover-link"><a href="/#services">{{ t.nav_services }}</a></li>
                         <li class="nav-li hover-link"><a href="/#order-catalog">{{ t.nav_order }}</a></li>
                         <li class="nav-li hover-link"><a class="{{ 'active-menu' if active_page == 'track' else '' }}" href="/track">{{ t.nav_track }}</a></li>
-                        {% if request.state.user %}
-                        <li class="nav-li hover-link"><a class="{{ 'active-menu' if active_page == 'account' else '' }}" href="/account">{{ t.nav_account }}</a></li>
-                        {% else %}
-                        <li class="nav-li hover-link"><a class="{{ 'active-menu' if active_page == 'login' else '' }}" href="/login">{{ t.nav_login }}</a></li>
-                        {% endif %}
                         <li class="nav-li hover-link"><a class="{{ 'active-menu' if active_page == 'admin' else '' }}" href="/admin">{{ t.nav_admin }}</a></li>
                         <li class="nav-li"><a class="contact-button" href="/#custom-repair">{{ t.nav_contact }}</a></li>
+                        <li class="nav-li nav-download-li">
+                            <button id="nav-download-btn" type="button" class="nav-download-btn">
+                                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+                                <span>{{ t.nav_download_app }}</span>
+                            </button>
+                        </li>
+                        <li class="nav-divider" aria-hidden="true"></li>
+                        {% if request.state.user %}
+                        <li class="nav-li hover-link nav-account-li"><a class="nav-account-link {{ 'active-menu' if active_page == 'account' else '' }}" href="/account"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span>{{ t.nav_account }}</span></a></li>
+                        {% else %}
+                        <li class="nav-li hover-link nav-account-li"><a class="nav-account-link {{ 'active-menu' if active_page == 'login' else '' }}" href="/login"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span>{{ t.nav_login }}</span></a></li>
+                        {% endif %}
                     </ul>
                 </div>
             </div>
@@ -148,7 +155,7 @@
         window.T = {{ t | tojson }};
         window.CATEGORIES = {{ categories | tojson }};
     </script>
-    <script defer src="/static/js/app.js?v=20261205b"></script>
+    <script defer src="/static/js/app.js?v=20261205c"></script>
     {% block scripts %}{% endblock %}
 </body>
 

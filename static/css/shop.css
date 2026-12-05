@@ -505,14 +505,15 @@ body.dark-mode .pw-toggle-btn {
 
 .pwa-install-banner[hidden],
 .footer-install-btn[hidden],
-.pwa-install-cta[hidden] {
+.pwa-install-cta[hidden],
+.nav-download-li[hidden] {
   display: none !important;
 }
 
 .pwa-install-banner {
   position: fixed;
   inset: 0;
-  z-index: 2000;
+  z-index: 2500;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -657,4 +658,104 @@ body.dark-mode .pw-toggle-btn {
 
 .footer-install-btn:hover {
   background: rgba(232, 186, 68, 0.22);
+}
+
+/* Navbar Download App button + isolated Account divider */
+.nav-download-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  padding: 0.38em 0.72em;
+  border-radius: 999px;
+  border: 1px solid rgba(232, 186, 68, 0.65);
+  background: rgba(232, 186, 68, 0.14);
+  color: #f6d57a;
+  font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+  font-size: 0.78em;
+  line-height: 1.1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.nav-download-btn:hover {
+  background: rgba(232, 186, 68, 0.28);
+  border-color: #f6d57a;
+}
+
+body:not(.dark-mode) .nav-download-btn {
+  border-color: #b88416;
+  background: rgba(232, 186, 68, 0.18);
+  color: #7a5200;
+}
+
+.nav-divider {
+  border-top: 1px solid rgba(255, 255, 255, 0.24);
+  margin: 0.6em 0 0.9em !important;
+  height: 0;
+  list-style: none;
+}
+
+body:not(.dark-mode) .nav-divider {
+  border-top-color: rgba(0, 0, 0, 0.18);
+}
+
+.nav-account-link {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 0.35em;
+}
+
+@media screen and (min-width: 1024px) {
+  .navbar-menu {
+    width: 96%;
+    max-width: 68em;
+  }
+
+  .navbar-menu .logo img {
+    width: clamp(10.5em, 14vw, 13.5em);
+  }
+
+  #on-top {
+    margin-right: 11em;
+    gap: 0.85em;
+  }
+
+  .side-nav ul li {
+    margin: 0 !important;
+    white-space: nowrap;
+  }
+
+  .side-nav a {
+    font-size: 0.76em;
+  }
+
+  .side-nav .contact-button {
+    padding: 0 0.85em;
+    font-size: 0.74em;
+  }
+
+  .nav-download-btn,
+  body:not(.dark-mode) .nav-download-btn {
+    border-color: rgba(232, 186, 68, 0.68);
+    background: rgba(232, 186, 68, 0.14);
+    color: #f6d57a;
+    font-size: 0.73em;
+    padding: 0.36em 0.72em;
+  }
+
+  .nav-download-btn:hover,
+  body:not(.dark-mode) .nav-download-btn:hover {
+    background: rgba(232, 186, 68, 0.28);
+  }
+
+  .nav-divider,
+  body:not(.dark-mode) .nav-divider {
+    border-top: none !important;
+    width: 1.5px;
+    height: 1.25em;
+    margin: 0 0.15em !important;
+    background: rgba(255, 255, 255, 0.34);
+    flex-shrink: 0;
+  }
 }
