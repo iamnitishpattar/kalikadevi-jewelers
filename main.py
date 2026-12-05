@@ -111,6 +111,9 @@ def _is_valid_admin_session(cookie_val: Optional[str]) -> bool:
 
 def _verify_same_origin(request: Request) -> None:
     """Reject cross-site form/fetch POSTs to state-changing endpoints."""
+    sec_fetch = request.headers.get("sec-fetch-site", "").lower().strip()
+    if sec_fetch in ("cross-site", "same-site"):
+        raise HTTPException(status_code=403, detail="Cross-site request blocked")
     host = request.headers.get("host", "").lower().strip()
     if not host:
         raise HTTPException(status_code=403, detail="Missing host header")
@@ -455,6 +458,11 @@ def track_page(request: Request, kj_lang: Optional[str] = Cookie(default=None)):
 
 
 def _dispatch_whatsapp(ref_code: str, role: str, phone: str, text: str) -> None:
+    if ref_code != "WA-TEST":
+        dedupe_key = f"wa_send:{ref_code}:{role}:{whatsapp.normalize_indian_phone(phone)}:{hashlib.sha256(text.encode()).hexdigest()[:12]}"
+        if not infra.claim_idempotency_key(dedupe_key, ttl_sec=60.0):
+            _LOG.info("Skipped duplicate WhatsApp dispatch", extra={"extra_data": {"ref": ref_code, "role": role}})
+            return
     if whatsapp.is_cloud_api_configured():
         ok, detail = whatsapp.send_cloud_whatsapp(phone, text)
         db.log_whatsapp(ref_code, role, phone, "cloud_api", "sent" if ok else "failed", detail)
@@ -581,8 +589,9 @@ def admin_logout():
     return resp
 
 
-@app.get("/admin/backup.json")
-def admin_download_backup(kj_admin: Optional[str] = Cookie(default=None)):
+@app.post("/admin/backup.json")
+def admin_download_backup(request: Request, kj_admin: Optional[str] = Cookie(default=None)):
+    _verify_same_origin(request)
     if not _is_valid_admin_session(kj_admin):
         raise HTTPException(status_code=401, detail="Unauthorized")
     backup = db.export_backup_data()
@@ -892,6 +901,10 @@ async def whatsapp_webhook_receive(request: Request, background_tasks: Backgroun
             contacts = {c.get("wa_id"): c.get("profile", {}).get("name", "") for c in val.get("contacts", [])}
             for msg in val.get("messages", []):
                 if msg.get("type") == "text":
+                    wamid = str(msg.get("id", "")).strip()[:120]
+                    if wamid and not infra.claim_idempotency_key(f"wa_wh:{wamid}", ttl_sec=600.0):
+                        _LOG.info("Duplicate WhatsApp webhook skipped", extra={"extra_data": {"wamid": wamid}})
+                        continue
                     from_ph = str(msg.get("from", ""))[:30]
                     text_body = str(msg.get("text", {}).get("body", ""))[:1000]
                     sender_name = str(contacts.get(from_ph, ""))[:80]

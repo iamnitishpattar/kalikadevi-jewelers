@@ -1,3 +1,4 @@
+import concurrent.futures
 import io
 import json
 import os
@@ -17,6 +18,7 @@ os.environ.setdefault("KALIKADEVI_ADMIN_PIN", "9980")
 import db  # noqa: E402
 import infra  # noqa: E402
 import main  # noqa: E402
+import mailer  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 
@@ -97,7 +99,7 @@ def test_pwa_manifest_and_service_worker(client):
 
 
 def test_auth_order_gate_and_tracking(client):
-    # Unauthenticated order / repair must return 401
+    client.cookies.clear()
     r_unauth = client.post(
         "/api/orders",
         json={
@@ -110,7 +112,6 @@ def test_auth_order_gate_and_tracking(client):
     )
     assert r_unauth.status_code == 401
 
-    # Sign up fresh test buyer
     r_su = client.post(
         "/signup",
         data={
@@ -128,7 +129,6 @@ def test_auth_order_gate_and_tracking(client):
     assert r_su.status_code == 303
     assert "kj_user" in r_su.cookies
 
-    # Place authenticated order
     r_ord = client.post(
         "/api/orders",
         json={
@@ -145,6 +145,13 @@ def test_auth_order_gate_and_tracking(client):
     order_code = r_ord.json()["order"]["order_code"]
     assert order_code.startswith("KJ-")
 
+    # Buyer cookie ONLY must still be rejected from /admin/backup.json
+    r_buyer_bak = client.post(
+        "/admin/backup.json",
+        headers={"origin": "http://testserver", "host": "testserver"},
+    )
+    assert r_buyer_bak.status_code == 401
+
     # Track requires exact code or full 10-digit phone (no partial wildcard leaks)
     r_short = client.get("/api/track?q=9")
     assert r_short.status_code == 200
@@ -156,11 +163,17 @@ def test_auth_order_gate_and_tracking(client):
     client.cookies.clear()
 
 
-def test_admin_backup_and_cache_headers(client):
-    r_unauth = client.get("/admin/backup.json")
+def test_admin_backup_auth_csrf_and_restore_roundtrip(client, tmp_path):
+    client.cookies.clear()
+    # Unauthenticated rejected
+    r_unauth = client.post(
+        "/admin/backup.json",
+        headers={"origin": "http://testserver", "host": "testserver"},
+    )
     assert r_unauth.status_code == 401
     assert "no-store" in r_unauth.headers.get("cache-control", "")
 
+    # Login as admin
     r_login = client.post(
         "/admin/login",
         data={"pin": main.ADMIN_PIN},
@@ -170,17 +183,69 @@ def test_admin_backup_and_cache_headers(client):
     assert r_login.status_code == 303
     assert "kj_admin" in r_login.cookies
 
-    r_bak = client.get("/admin/backup.json")
+    # GET cannot trigger backup export
+    r_get = client.get("/admin/backup.json")
+    assert r_get.status_code == 405
+
+    # Cross-site CSRF checks must block with 403
+    r_bad_origin = client.post(
+        "/admin/backup.json",
+        headers={"origin": "https://evil.example", "host": "testserver"},
+    )
+    assert r_bad_origin.status_code == 403
+
+    r_null_origin = client.post(
+        "/admin/backup.json",
+        headers={"origin": "null", "host": "testserver"},
+    )
+    assert r_null_origin.status_code == 403
+
+    r_sec_fetch = client.post(
+        "/admin/backup.json",
+        headers={"sec-fetch-site": "cross-site", "host": "testserver"},
+    )
+    assert r_sec_fetch.status_code == 403
+
+    # Valid same-origin admin POST exports clean sanitized backup
+    r_bak = client.post(
+        "/admin/backup.json",
+        headers={"origin": "http://testserver", "host": "testserver", "sec-fetch-site": "same-origin"},
+    )
     assert r_bak.status_code == 200
     assert "no-store" in r_bak.headers.get("cache-control", "")
     bak = r_bak.json()
     assert len(bak["products"]) == 12
+    assert len(bak["orders"]) >= 1
     raw_text = json.dumps(bak)
     assert "password_hash" not in raw_text
     assert "internal_session_secret" not in raw_text
+    client.cookies.clear()
+
+    # Roundtrip: restore exported JSON into a brand-new empty SQLite database
+    orig_db_path = db.DB_PATH
+    orig_db_ready = db._DB_READY
+    restored_db_path = tmp_path / "restored_backup.db"
+    try:
+        db.DB_PATH = restored_db_path
+        db._DB_READY = False
+        db.invalidate_cache()
+        summary = db.restore_backup_data(bak)
+        assert summary["products"] == 12
+        assert summary["orders"] == len(bak["orders"])
+        assert len(db.list_products()) == 12
+        first_order_code = bak["orders"][0]["order_code"]
+        assert len(db.track_by_query(first_order_code)["orders"]) == 1
+        # Restored buyer exists with non-loginable sentinel hash (password was never exported)
+        restored_buyer = db.find_user_by_identifier("9876543211")
+        assert restored_buyer is not None
+        assert db.authenticate_user("9876543211", "StrongPass99") is None
+    finally:
+        db.DB_PATH = orig_db_path
+        db._DB_READY = orig_db_ready
+        db.invalidate_cache()
 
 
-def test_db_indexes_created():
+def test_db_indexes_and_failed_transaction_rollback():
     conn = db.get_conn()
     try:
         rows = conn.execute("SELECT name FROM sqlite_master WHERE type='index'").fetchall()
@@ -192,8 +257,143 @@ def test_db_indexes_created():
     finally:
         conn.close()
 
+    # Verify failed transaction in restore/write rolls back without partial persistence
+    with pytest.raises(ValueError):
+        db.restore_backup_data("not-a-dict")
 
-def test_http_retry_helper():
+    conn2 = db.get_conn()
+    try:
+        conn2.execute(
+            "INSERT INTO settings (key, value) VALUES ('__tx_rollback_probe', '1')"
+        )
+        conn2.rollback()
+    finally:
+        conn2.close()
+
+    assert db.get_setting("__tx_rollback_probe", "") == ""
+
+
+def test_pg_pool_exhaustion_failed_tx_and_broken_socket():
+    class _FakeRawCursor:
+        def __init__(self, parent):
+            self.parent = parent
+
+        def execute(self, sql, params=()):
+            if self.parent.raise_oserror:
+                raise OSError("socket reset")
+            if self.parent.raise_sql_err:
+                raise RuntimeError("constraint failed")
+            return None
+
+        def fetchone(self):
+            return (1,)
+
+    class _FakeRawConn:
+        def __init__(self):
+            self.rollbacks = 0
+            self.closed = False
+            self.raise_oserror = False
+            self.raise_sql_err = False
+
+        def cursor(self):
+            return _FakeRawCursor(self)
+
+        def rollback(self):
+            self.rollbacks += 1
+
+        def close(self):
+            self.closed = True
+
+    while not db._PG_POOL.empty():
+        db._PG_POOL.get_nowait()
+
+    created: list[_FakeRawConn] = []
+
+    def _make_fake_conn():
+        c = _FakeRawConn()
+        created.append(c)
+        return c
+
+    with patch.object(db, "IS_POSTGRES", True), patch.object(db, "_open_raw_pg_conn", side_effect=_make_fake_conn):
+        # 1. Pool exhaustion: hold 7 connections simultaneously (pool maxsize=6)
+        held = [db.get_conn() for _ in range(7)]
+        assert len(created) == 7
+        for c in held:
+            c.close()
+        # 6 retained warm with rollback(), 7th overflow cleanly closed
+        assert db._PG_POOL.qsize() == 6
+        assert created[6].closed is True
+
+        # 2. Failed SQL transaction (non-network) rolls back cleanly before pooling
+        w_sql = db.get_conn()
+        w_sql._conn.raise_sql_err = True
+        with pytest.raises(RuntimeError):
+            w_sql.execute("INSERT INTO bad VALUES (?)", (1,))
+        w_sql._conn.raise_sql_err = False
+        before_rb = w_sql._conn.rollbacks
+        w_sql.close()
+        assert w_sql._conn.rollbacks == before_rb + 1
+        assert w_sql._conn.closed is False
+
+        # 3. Broken socket (OSError) evicts poisoned connection instead of pooling it
+        while not db._PG_POOL.empty():
+            raw_c, _ = db._PG_POOL.get_nowait()
+            raw_c.close()
+        w_broken = db.get_conn()
+        w_broken._conn.raise_oserror = True
+        with pytest.raises(OSError):
+            w_broken.execute("SELECT 1")
+        w_broken.close()
+        assert w_broken._conn.closed is True
+        assert db._PG_POOL.qsize() == 0
+
+
+def test_concurrent_requests_and_order_creation(client):
+    client.cookies.clear()
+    # Login as CI Buyer
+    r_li = client.post(
+        "/login",
+        data={"identifier": "9876543211", "password": "StrongPass99", "next": "/"},
+        headers={"origin": "http://testserver", "host": "testserver"},
+        follow_redirects=False,
+    )
+    assert r_li.status_code == 303
+    buyer_cookie = r_li.cookies["kj_user"]
+    client.cookies.clear()
+
+    def _submit_order(idx: int):
+        res = client.post(
+            "/api/orders",
+            json={
+                "customer_name": f"ConcBuyer {idx}",
+                "phone": "9876543211",
+                "village_address": "Kokatnur",
+                "payment_mode": "pay_at_shop",
+                "delivery_mode": "shop_pickup",
+                "items": [{"product_id": 1, "quantity": 1}],
+            },
+            headers={"origin": "http://testserver", "host": "testserver", "cookie": f"kj_user={buyer_cookie}"},
+        )
+        return res.status_code, (res.json().get("order", {}).get("order_code") if res.status_code == 201 else None)
+
+    def _read_catalog(_idx: int):
+        res = client.get("/api/products")
+        return res.status_code
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        order_futs = [pool.submit(_submit_order, i) for i in range(6)]
+        read_futs = [pool.submit(_read_catalog, i) for i in range(6)]
+        order_results = [f.result() for f in order_futs]
+        read_results = [f.result() for f in read_futs]
+
+    assert all(s == 200 for s in read_results)
+    assert all(s in (201, 429) for s, _ in order_results)
+    codes = [c for s, c in order_results if s == 201 and c]
+    assert len(codes) >= 1
+    assert len(codes) == len(set(codes))
+
+
+def test_external_retry_timeouts_backoff_and_duplicate_protection(client):
     class _FakeResp:
         def __init__(self, status=200, body=b"ok"):
             self.status = status
@@ -208,22 +408,25 @@ def test_http_retry_helper():
         def __exit__(self, *args):
             return False
 
+    # 1. GET retries with backoff on TimeoutError and recovers cleanly
+    sleeps = []
     calls = [0]
 
-    def _flaky_urlopen(req, timeout=8):
+    def _flaky_get(req, timeout=8):
         calls[0] += 1
-        if calls[0] == 1:
-            raise urllib.error.URLError("transient drop")
+        if calls[0] < 3:
+            raise TimeoutError("read timed out")
         return _FakeResp(200, b"recovered")
 
-    with patch("urllib.request.urlopen", side_effect=_flaky_urlopen):
+    with patch("urllib.request.urlopen", side_effect=_flaky_get), patch("time.sleep", side_effect=lambda s: sleeps.append(s)):
         req = urllib.request.Request("https://example.com")
-        status, body = infra.http_fetch_with_retry(req, attempts=2, backoff=0.01)
+        status, body = infra.http_fetch_with_retry(req, attempts=3, backoff=0.2)
         assert status == 200
         assert body == b"recovered"
-        assert calls[0] == 2
+        assert calls[0] == 3
+        assert sleeps == [0.2, 0.4]
 
-    # 401 must NOT retry
+    # 2. 401 never retries
     calls_401 = [0]
 
     def _auth_err(req, timeout=8):
@@ -236,40 +439,57 @@ def test_http_retry_helper():
             infra.http_fetch_with_retry(req, attempts=3, backoff=0.01)
         assert calls_401[0] == 1
 
+    # 3. Non-idempotent POST (no Idempotency-Key) MUST NOT retry on TimeoutError
+    post_calls = [0]
 
-def test_pg_pool_wrapper_reuse_and_rollback():
-    class _FakeRawCursor:
-        def execute(self, sql, params=()):
-            return None
+    def _timeout_post(req, timeout=8):
+        post_calls[0] += 1
+        raise TimeoutError("gateway timed out after send")
 
-        def fetchone(self):
-            return (1,)
+    with patch("urllib.request.urlopen", side_effect=_timeout_post):
+        req_post = urllib.request.Request("https://api.brevo.com/v3/smtp/email", data=b"{}", method="POST")
+        with pytest.raises(TimeoutError):
+            infra.http_fetch_with_retry(req_post, attempts=3, backoff=0.01)
+        assert post_calls[0] == 1
 
-    class _FakeRawConn:
-        def __init__(self):
-            self.rollbacks = 0
-            self.closed = False
+    # 4. Resend POST carries identical Idempotency-Key across retry
+    seen_idem_keys = []
 
-        def cursor(self):
-            return _FakeRawCursor()
+    def _flaky_resend(req, timeout=8):
+        seen_idem_keys.append(req.get_header("Idempotency-key"))
+        if len(seen_idem_keys) == 1:
+            raise TimeoutError("transient drop")
+        return _FakeResp(200, b'{"id":"email_1"}')
 
-        def rollback(self):
-            self.rollbacks += 1
+    with (
+        patch.object(mailer, "get_email_config", return_value={"provider": "resend", "api_key": "re_test", "from_email": "shop@example.com"}),
+        patch("urllib.request.urlopen", side_effect=_flaky_resend),
+        patch("time.sleep"),
+    ):
+        ok, _ = mailer.send_email("buyer@example.com", "Test", "<p>Hi</p>", "Hi", idempotency_key="reset-req-42")
+        assert ok is True
+        assert seen_idem_keys == ["reset-req-42", "reset-req-42"]
 
-        def close(self):
-            self.closed = True
+    # 5. Webhook replay with duplicate wamid skips second delivery
+    handled = [0]
 
-    while not db._PG_POOL.empty():
-        db._PG_POOL.get_nowait()
+    def _fake_bot(ph, name, txt):
+        handled[0] += 1
+        return "reply", None
 
-    raw = _FakeRawConn()
-    wrapped = db.PgConnWrapper(raw, pooled=True)
-    wrapped.close()
-    # Second close must be a safe no-op
-    wrapped.close()
-    assert raw.rollbacks == 1
-    assert not raw.closed
-    assert db._PG_POOL.qsize() == 1
-
-    # Draining pool cleans up properly
-    db._PG_POOL.get_nowait()
+    wh_payload = {
+        "entry": [{
+            "changes": [{
+                "value": {
+                    "contacts": [{"wa_id": "919876543210", "profile": {"name": "Buyer"}}],
+                    "messages": [{"id": "wamid.DUP.999", "from": "919876543210", "type": "text", "text": {"body": "1"}}],
+                }
+            }]
+        }]
+    }
+    with patch("whatsapp.handle_incoming_whatsapp_message", side_effect=_fake_bot):
+        r1 = client.post("/api/whatsapp/webhook", json=wh_payload)
+        r2 = client.post("/api/whatsapp/webhook", json=wh_payload)
+        assert r1.status_code == 200
+        assert r2.status_code == 200
+        assert handled[0] == 1

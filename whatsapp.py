@@ -192,7 +192,7 @@ def send_cloud_whatsapp(to_phone: str, message_text: str) -> tuple[bool, str]:
         method="POST",
     )
     try:
-        status, body_bytes = infra.http_fetch_with_retry(req, timeout=8, attempts=2)
+        status, body_bytes = infra.http_fetch_with_retry(req, timeout=8, attempts=1, idempotent=False)
         body = body_bytes.decode("utf-8", errors="replace")
         return True, f"HTTP {status}: {body[:160]}"
     except Exception as exc:

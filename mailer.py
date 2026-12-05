@@ -16,6 +16,7 @@ import os
 import smtplib
 import urllib.error
 import urllib.request
+import uuid
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
@@ -71,12 +72,20 @@ def is_email_configured() -> bool:
     return bool(cfg["api_key"] and cfg["from_email"])
 
 
-def send_email(to_email: str, subject: str, html_body: str, text_body: str) -> tuple[bool, str]:
+def send_email(
+    to_email: str,
+    subject: str,
+    html_body: str,
+    text_body: str,
+    *,
+    idempotency_key: str | None = None,
+) -> tuple[bool, str]:
     """Send transactional email using configured free provider. Never raises."""
     cfg = get_email_config()
     provider = cfg["provider"]
     api_key = cfg["api_key"]
     from_email = cfg["from_email"]
+    dispatch_key = (idempotency_key or uuid.uuid4().hex)[:64]
 
     if not to_email or "@" not in to_email or len(to_email) > 180 or "\r" in to_email or "\n" in to_email:
         return False, "Invalid recipient email."
@@ -97,6 +106,7 @@ def send_email(to_email: str, subject: str, html_body: str, text_body: str) -> t
                 "html": html_body,
                 "text": text_body,
                 "name": sender_name,
+                "idempotency_key": dispatch_key,
             }
             req = urllib.request.Request(
                 from_email,
@@ -104,7 +114,7 @@ def send_email(to_email: str, subject: str, html_body: str, text_body: str) -> t
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            status, body_bytes = infra.http_fetch_with_retry(req, timeout=12, attempts=2)
+            status, body_bytes = infra.http_fetch_with_retry(req, timeout=12, attempts=1, idempotent=False)
             raw = body_bytes.decode("utf-8", errors="ignore")
             try:
                 parsed = json.loads(raw)
@@ -136,7 +146,7 @@ def send_email(to_email: str, subject: str, html_body: str, text_body: str) -> t
                 },
                 method="POST",
             )
-            status, _ = infra.http_fetch_with_retry(req, timeout=8, attempts=2)
+            status, _ = infra.http_fetch_with_retry(req, timeout=8, attempts=1, idempotent=False)
             if 200 <= status < 300:
                 return True, "Sent via Brevo"
             return False, f"Brevo HTTP {status}"
@@ -157,10 +167,11 @@ def send_email(to_email: str, subject: str, html_body: str, text_body: str) -> t
                     "Authorization": f"Bearer {api_key}",
                     "Content-Type": "application/json",
                     "Accept": "application/json",
+                    "Idempotency-Key": dispatch_key,
                 },
                 method="POST",
             )
-            status, _ = infra.http_fetch_with_retry(req, timeout=8, attempts=2)
+            status, _ = infra.http_fetch_with_retry(req, timeout=8, attempts=2, idempotent=True)
             if 200 <= status < 300:
                 return True, "Sent via Resend"
             return False, f"Resend HTTP {status}"

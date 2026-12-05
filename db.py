@@ -1,4 +1,4 @@
-import json
+﻿import json
 import os
 import queue
 import re
@@ -998,82 +998,6 @@ def track_by_query(q: str) -> dict:
     return {"orders": orders, "repairs": repairs}
 
 
-def log_email(kind: str, to_email: str, provider: str, status: str, detail: str = "") -> None:
-    conn = None
-    try:
-        init_db()
-        conn = get_conn()
-        conn.execute(
-            """
-            INSERT INTO email_logs (kind, to_email, provider, status, detail, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (kind[:40], (to_email or "")[:180], (provider or "")[:40], status[:30], (detail or "")[:300], now_str()),
-        )
-        conn.commit()
-    except Exception as exc:
-        _LOG.warning("Failed to record email log", extra={"extra_data": {"err": str(exc)[:120]}})
-    finally:
-        if conn is not None:
-            conn.close()
-
-
-def list_email_logs(limit: int = 25) -> list[dict]:
-    init_db()
-    conn = get_conn()
-    try:
-        rows = [
-            dict(r)
-            for r in conn.execute("SELECT * FROM email_logs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-        ]
-        return rows
-    finally:
-        conn.close()
-
-
-def list_users_admin(limit: int = 30) -> list[dict]:
-    init_db()
-    conn = get_conn()
-    try:
-        rows = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT id, full_name, phone, email, village_address, email_verified, created_at FROM users ORDER BY id DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
-        ]
-        return rows
-    finally:
-        conn.close()
-
-
-def export_backup_data() -> dict:
-    """Export non-secret business data (rates, products, orders, repairs, user summaries) for disaster recovery."""
-    init_db()
-    conn = get_conn()
-    try:
-        rates_row = conn.execute("SELECT * FROM rates WHERE id = 1").fetchone()
-        products_rows = [dict(r) for r in conn.execute("SELECT * FROM products ORDER BY id ASC").fetchall()]
-        orders_rows = [dict(r) for r in conn.execute("SELECT * FROM orders ORDER BY id DESC LIMIT 1000").fetchall()]
-        repairs_rows = [dict(r) for r in conn.execute("SELECT * FROM custom_repairs ORDER BY id DESC LIMIT 1000").fetchall()]
-        users_rows = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT id, full_name, phone, email, village_address, email_verified, created_at FROM users ORDER BY id ASC LIMIT 2000"
-            ).fetchall()
-        ]
-        return {
-            "exported_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "database_engine": "postgresql" if IS_POSTGRES else "sqlite",
-            "rates": dict(rates_row) if rates_row else None,
-            "products": products_rows,
-            "orders": orders_rows,
-            "custom_repairs": repairs_rows,
-            "users": users_rows,
-        }
-    finally:
-        conn.close()
-
 
 def log_whatsapp(ref_code: str, recipient_role: str, phone: str, mode: str, status: str, detail: str = "") -> None:
     conn = get_conn()
@@ -1671,6 +1595,190 @@ def export_backup_data() -> dict:
             "custom_repairs": repairs_rows,
             "users": users_rows,
         }
+    finally:
+        conn.close()
+
+
+def restore_backup_data(backup_data: dict) -> dict:
+    """
+    Restore an exported JSON backup into the active database idempotently.
+    Restored user rows use a non-loginable sentinel hash requiring email password reset.
+    """
+    if not isinstance(backup_data, dict):
+        raise ValueError("Invalid backup payload")
+    init_db()
+    conn = get_conn()
+    counts = {"products": 0, "orders": 0, "custom_repairs": 0, "users": 0}
+    try:
+        rates = backup_data.get("rates")
+        if isinstance(rates, dict):
+            conn.execute(
+                """
+                UPDATE rates
+                SET gold_24k_10g = ?, gold_22k_10g = ?, gold_18k_10g = ?, silver_1kg = ?,
+                    source = ?, is_manual_override = ?, updated_at = ?
+                WHERE id = 1
+                """,
+                (
+                    float(rates["gold_24k_10g"]),
+                    float(rates["gold_22k_10g"]),
+                    float(rates["gold_18k_10g"]),
+                    float(rates["silver_1kg"]),
+                    str(rates.get("source") or "Restored Backup"),
+                    int(rates.get("is_manual_override") or 0),
+                    str(rates.get("updated_at") or now_str()),
+                ),
+            )
+
+        for p in backup_data.get("products") or []:
+            slug = str(p.get("slug") or "").strip()
+            if not slug:
+                continue
+            existing = conn.execute("SELECT id FROM products WHERE slug = ?", (slug,)).fetchone()
+            if existing:
+                conn.execute(
+                    """
+                    UPDATE products
+                    SET category = ?, metal = ?, name_en = ?, name_kn = ?, desc_en = ?, desc_kn = ?,
+                        weight_grams = ?, making_charge = ?, image_url = ?, in_stock = ?, featured = ?
+                    WHERE slug = ?
+                    """,
+                    (
+                        p["category"],
+                        p["metal"],
+                        p["name_en"],
+                        p["name_kn"],
+                        p.get("desc_en", ""),
+                        p.get("desc_kn", ""),
+                        float(p["weight_grams"]),
+                        float(p["making_charge"]),
+                        p["image_url"],
+                        int(p.get("in_stock", 1)),
+                        int(p.get("featured", 0)),
+                        slug,
+                    ),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO products (
+                        slug, category, metal, name_en, name_kn, desc_en, desc_kn,
+                        weight_grams, making_charge, image_url, in_stock, featured, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        slug,
+                        p["category"],
+                        p["metal"],
+                        p["name_en"],
+                        p["name_kn"],
+                        p.get("desc_en", ""),
+                        p.get("desc_kn", ""),
+                        float(p["weight_grams"]),
+                        float(p["making_charge"]),
+                        p["image_url"],
+                        int(p.get("in_stock", 1)),
+                        int(p.get("featured", 0)),
+                        str(p.get("created_at") or now_str()),
+                    ),
+                )
+            counts["products"] += 1
+
+        for u in backup_data.get("users") or []:
+            phone = str(u.get("phone") or "").strip()
+            if not phone:
+                continue
+            existing_u = conn.execute("SELECT id FROM users WHERE phone = ?", (phone,)).fetchone()
+            if not existing_u:
+                conn.execute(
+                    """
+                    INSERT INTO users (
+                        full_name, phone, email, village_address, password_hash, email_verified, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(u.get("full_name") or "Customer"),
+                        phone,
+                        u.get("email"),
+                        str(u.get("village_address") or ""),
+                        "!RESTORED_RESET_REQUIRED",
+                        int(u.get("email_verified") or 0),
+                        str(u.get("created_at") or now_str()),
+                    ),
+                )
+                counts["users"] += 1
+
+        for o in backup_data.get("orders") or []:
+            code = str(o.get("order_code") or "").strip()
+            if not code:
+                continue
+            existing_o = conn.execute("SELECT id FROM orders WHERE order_code = ?", (code,)).fetchone()
+            if not existing_o:
+                conn.execute(
+                    """
+                    INSERT INTO orders (
+                        order_code, customer_name, phone, village_address, payment_mode, delivery_mode,
+                        advance_amount, advance_ref, items_json, estimated_total,
+                        gold_22k_rate_snapshot, silver_1g_rate_snapshot, notes, status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        code,
+                        o["customer_name"],
+                        o["phone"],
+                        o["village_address"],
+                        o["payment_mode"],
+                        o["delivery_mode"],
+                        float(o.get("advance_amount") or 0),
+                        str(o.get("advance_ref") or ""),
+                        str(o.get("items_json") or "[]"),
+                        float(o["estimated_total"]),
+                        float(o["gold_22k_rate_snapshot"]),
+                        float(o["silver_1g_rate_snapshot"]),
+                        str(o.get("notes") or ""),
+                        str(o.get("status") or "pending"),
+                        str(o.get("created_at") or now_str()),
+                        str(o.get("updated_at") or now_str()),
+                    ),
+                )
+                counts["orders"] += 1
+
+        for r in backup_data.get("custom_repairs") or []:
+            rcode = str(r.get("request_code") or "").strip()
+            if not rcode:
+                continue
+            existing_r = conn.execute("SELECT id FROM custom_repairs WHERE request_code = ?", (rcode,)).fetchone()
+            if not existing_r:
+                conn.execute(
+                    """
+                    INSERT INTO custom_repairs (
+                        request_code, request_type, customer_name, phone, village_address,
+                        ornament_type, metal, approx_weight, payment_mode, description, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        rcode,
+                        r["request_type"],
+                        r["customer_name"],
+                        r["phone"],
+                        r["village_address"],
+                        r["ornament_type"],
+                        r["metal"],
+                        str(r.get("approx_weight") or ""),
+                        str(r.get("payment_mode") or "pay_at_shop"),
+                        str(r.get("description") or ""),
+                        str(r.get("status") or "pending"),
+                        str(r.get("created_at") or now_str()),
+                    ),
+                )
+                counts["custom_repairs"] += 1
+
+        conn.commit()
+        invalidate_cache()
+        return counts
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 

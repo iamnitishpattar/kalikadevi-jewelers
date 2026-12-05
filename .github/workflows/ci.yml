@@ -22,3 +22,19 @@ jobs:
         run: ruff check .
       - name: Run automated test suite
         run: pytest -v
+
+  deploy-after-ci:
+    needs: test-and-lint
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - name: Trigger Render Deploy Hook (if configured)
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -n "$RENDER_DEPLOY_HOOK_URL" ]; then
+            curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL"
+            echo "Triggered Render production deploy after CI passed."
+          else
+            echo "RENDER_DEPLOY_HOOK_URL secret not set; relying on Render Auto-Deploy setting."
+          fi
