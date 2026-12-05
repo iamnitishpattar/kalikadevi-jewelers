@@ -63,6 +63,10 @@ class PgCursorWrapper:
         self._cur.executemany(pg_sql, [tuple(p) for p in seq])
         return self
 
+    @property
+    def rowcount(self):
+        return self._cur.rowcount
+
     def fetchone(self):
         row = self._cur.fetchone()
         if row is None:
@@ -138,6 +142,39 @@ def init_db() -> None:
         _DB_READY = True
 
 
+_DEDICATED_PRODUCT_IMAGE_UPDATES = [
+    ("traditional-gold-nose-pin", "/static/images/ornament-chains.jpg", "/static/images/ornament-nosepin.jpg"),
+    ("pure-silver-payal-anklets", "/static/images/ornament-silver.jpg", "/static/images/ornament-payal.jpg"),
+    ("silver-pooja-diya-kalash", "/static/images/ornament-silver.jpg", "/static/images/ornament-pooja.jpg"),
+    ("kids-gold-kada-bracelet", "/static/images/ornament-bangles.jpg", "/static/images/ornament-kids.jpg"),
+    ("pure-24k-gold-coin-custom", "/static/images/ornament-necklace.jpg", "/static/images/ornament-coin.jpg"),
+    ("kasina-sara-heritage-necklace", "/static/images/ornament-necklace.jpg", "/static/images/ornament-kasinasara.jpg"),
+]
+
+
+def _sync_dedicated_product_images(conn, cur) -> None:
+    """Replace legacy shared starter images on seeded products with dedicated photos."""
+    cur.execute(
+        """
+        SELECT COUNT(*) FROM products WHERE
+            (slug = 'traditional-gold-nose-pin' AND image_url = '/static/images/ornament-chains.jpg') OR
+            (slug = 'pure-silver-payal-anklets' AND image_url = '/static/images/ornament-silver.jpg') OR
+            (slug = 'silver-pooja-diya-kalash' AND image_url = '/static/images/ornament-silver.jpg') OR
+            (slug = 'kids-gold-kada-bracelet' AND image_url = '/static/images/ornament-bangles.jpg') OR
+            (slug = 'pure-24k-gold-coin-custom' AND image_url = '/static/images/ornament-necklace.jpg') OR
+            (slug = 'kasina-sara-heritage-necklace' AND image_url = '/static/images/ornament-necklace.jpg')
+        """
+    )
+    if cur.fetchone()[0] > 0:
+        for slug, old_url, new_url in _DEDICATED_PRODUCT_IMAGE_UPDATES:
+            cur.execute(
+                "UPDATE products SET image_url = ? WHERE slug = ? AND image_url = ?",
+                (new_url, slug, old_url),
+            )
+        conn.commit()
+        invalidate_cache()
+
+
 def _init_db_locked() -> None:
     conn = get_conn()
     cur = conn.cursor()
@@ -157,6 +194,7 @@ def _init_db_locked() -> None:
         cur.execute("SELECT COUNT(*) FROM email_logs")
         cur.fetchone()
         if r_cnt > 0 and p_cnt > 0:
+            _sync_dedicated_product_images(conn, cur)
             conn.close()
             return
     except Exception:
@@ -421,7 +459,7 @@ def _init_db_locked() -> None:
                 "ಕರ್ನಾಟಕ ಶೈಲಿಯ ಸೂಕ್ಷ್ಮ 22 ಕ್ಯಾರೆಟ್ ಚಿನ್ನದ ಮೂಗುತಿ ಮತ್ತು ಮದುವೆ ನತ್ತು.",
                 1.8,
                 950,
-                "/static/images/ornament-chains.jpg",
+                "/static/images/ornament-nosepin.jpg",
                 1,
                 0,
             ),
@@ -435,7 +473,7 @@ def _init_db_locked() -> None:
                 "ಸಾಂಪ್ರದಾಯಿಕ ಶುದ್ಧ ಬೆಳ್ಳಿಯ ಕಾಲ್ಗೆಜ್ಜೆ (ಪಾಯಲ್), ಮೃದುವಾದ ಗೆಜ್ಜೆ ಶಬ್ದದೊಂದಿಗೆ.",
                 45.0,
                 1200,
-                "/static/images/ornament-silver.jpg",
+                "/static/images/ornament-payal.jpg",
                 1,
                 1,
             ),
@@ -449,7 +487,7 @@ def _init_db_locked() -> None:
                 "ಮನೆ ಪೂಜೆ ಮತ್ತು ಉಡುಗೊರೆಗೆ ಶುದ್ಧ ಬೆಳ್ಳಿಯ ದೀಪ, ಕಳಸ ಮತ್ತು ಕುಂಕುಮ ಭರಣಿ.",
                 65.0,
                 1800,
-                "/static/images/ornament-silver.jpg",
+                "/static/images/ornament-pooja.jpg",
                 1,
                 0,
             ),
@@ -463,7 +501,7 @@ def _init_db_locked() -> None:
                 "ಮಕ್ಕಳ ನಾಮಕರಣಕ್ಕೆ ಮೃದುವಾದ ಅಂಚಿನ 22 ಕ್ಯಾರೆಟ್ ಚಿನ್ನದ ಕಡಗ / ಬಳೆ.",
                 5.5,
                 2200,
-                "/static/images/ornament-bangles.jpg",
+                "/static/images/ornament-kids.jpg",
                 1,
                 0,
             ),
@@ -477,7 +515,7 @@ def _init_db_locked() -> None:
                 "999 ಶುದ್ಧ 24 ಕ್ಯಾರೆಟ್ ಲಕ್ಷ್ಮಿ ಚಿನ್ನದ ನಾಣ್ಯ ಅಥವಾ ನಿಮ್ಮಿಷ್ಟದ ಕಸ್ಟಮ್ ವಿನ್ಯಾಸ.",
                 10.0,
                 1500,
-                "/static/images/ornament-necklace.jpg",
+                "/static/images/ornament-coin.jpg",
                 1,
                 0,
             ),
@@ -491,7 +529,7 @@ def _init_db_locked() -> None:
                 "ಉತ್ತರ ಕರ್ನಾಟಕದ ಪ್ರಸಿದ್ಧ ಸಾಂಪ್ರದಾಯಿಕ ಕಾಸಿನ ಸರ — ಉಮೇಶ್ ಪತ್ತಾರ್ ಅವರ ಕೈಚಳಕ.",
                 28.0,
                 9800,
-                "/static/images/ornament-necklace.jpg",
+                "/static/images/ornament-kasinasara.jpg",
                 1,
                 0,
             ),
@@ -505,6 +543,8 @@ def _init_db_locked() -> None:
             """,
             [(*row, now_str()) for row in seed_products],
         )
+    else:
+        _sync_dedicated_product_images(conn, cur)
 
     conn.commit()
     conn.close()
