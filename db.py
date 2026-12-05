@@ -1,18 +1,27 @@
 import json
 import os
+import queue
 import re
 import sqlite3
 import ssl
 import threading
 import time
 import urllib.parse
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
+
+import infra
+
+_LOG = infra.get_logger("kalikadevi.db")
 
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "kalikadevi.db"
+DB_PATH = Path(os.environ.get("KALIKADEVI_DB_PATH", str(BASE_DIR / "kalikadevi.db")))
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 IS_POSTGRES = DATABASE_URL.startswith("postgres://") or DATABASE_URL.startswith("postgresql://")
+
+_PG_POOL: queue.LifoQueue = queue.LifoQueue(maxsize=6)
+_PG_CONN_MAX_AGE = 180.0
 
 _CACHE: dict = {
     "rates": None,
@@ -50,17 +59,28 @@ class RowDict(dict):
 
 
 class PgCursorWrapper:
-    def __init__(self, cur):
+    def __init__(self, cur, conn_wrapper=None):
         self._cur = cur
+        self._wrapper = conn_wrapper
 
     def execute(self, sql: str, params=()):
         pg_sql = sql.replace("?", "%s")
-        self._cur.execute(pg_sql, tuple(params) if params else ())
+        try:
+            self._cur.execute(pg_sql, tuple(params) if params else ())
+        except Exception as exc:
+            if self._wrapper is not None and isinstance(exc, OSError):
+                self._wrapper._broken = True
+            raise
         return self
 
     def executemany(self, sql: str, seq):
         pg_sql = sql.replace("?", "%s")
-        self._cur.executemany(pg_sql, [tuple(p) for p in seq])
+        try:
+            self._cur.executemany(pg_sql, [tuple(p) for p in seq])
+        except Exception as exc:
+            if self._wrapper is not None and isinstance(exc, OSError):
+                self._wrapper._broken = True
+            raise
         return self
 
     @property
@@ -83,11 +103,15 @@ class PgCursorWrapper:
 
 
 class PgConnWrapper:
-    def __init__(self, conn):
+    def __init__(self, conn, created_at: float | None = None, pooled: bool = True):
         self._conn = conn
+        self._created_at = created_at if created_at is not None else time.monotonic()
+        self._pooled = pooled
+        self._closed = False
+        self._broken = False
 
     def cursor(self):
-        return PgCursorWrapper(self._conn.cursor())
+        return PgCursorWrapper(self._conn.cursor(), conn_wrapper=self)
 
     def execute(self, sql: str, params=()):
         cur = self.cursor()
@@ -102,28 +126,72 @@ class PgConnWrapper:
     def commit(self):
         self._conn.commit()
 
+    def rollback(self):
+        self._conn.rollback()
+
     def close(self):
-        self._conn.close()
+        if self._closed:
+            return
+        self._closed = True
+        if not self._pooled or self._broken or (time.monotonic() - self._created_at) > _PG_CONN_MAX_AGE:
+            try:
+                self._conn.close()
+            except Exception:
+                pass
+            return
+        try:
+            self._conn.rollback()
+            _PG_POOL.put_nowait((self._conn, self._created_at))
+        except Exception:
+            try:
+                self._conn.close()
+            except Exception:
+                pass
+
+
+def _open_raw_pg_conn():
+    import pg8000.dbapi
+
+    u = urllib.parse.urlparse(DATABASE_URL)
+    qs = urllib.parse.parse_qs(u.query)
+    use_ssl = qs.get("sslmode", [""])[0] in ("require", "verify-ca", "verify-full") or u.hostname not in ("localhost", "127.0.0.1")
+    ssl_ctx = ssl.create_default_context() if use_ssl else None
+    return pg8000.dbapi.connect(
+        user=urllib.parse.unquote(u.username or ""),
+        password=urllib.parse.unquote(u.password or ""),
+        host=u.hostname or "localhost",
+        port=u.port or 5432,
+        database=u.path.lstrip("/"),
+        ssl_context=ssl_ctx,
+        timeout=10,
+    )
 
 
 def get_conn():
     if IS_POSTGRES:
-        import pg8000.dbapi
-
-        u = urllib.parse.urlparse(DATABASE_URL)
-        qs = urllib.parse.parse_qs(u.query)
-        use_ssl = qs.get("sslmode", [""])[0] in ("require", "verify-ca", "verify-full") or u.hostname not in ("localhost", "127.0.0.1")
-        ssl_ctx = ssl.create_default_context() if use_ssl else None
-        conn = pg8000.dbapi.connect(
-            user=urllib.parse.unquote(u.username or ""),
-            password=urllib.parse.unquote(u.password or ""),
-            host=u.hostname or "localhost",
-            port=u.port or 5432,
-            database=u.path.lstrip("/"),
-            ssl_context=ssl_ctx,
-            timeout=10,
-        )
-        return PgConnWrapper(conn)
+        while True:
+            try:
+                raw_conn, created_at = _PG_POOL.get_nowait()
+            except queue.Empty:
+                break
+            if (time.monotonic() - created_at) > _PG_CONN_MAX_AGE:
+                try:
+                    raw_conn.close()
+                except Exception:
+                    pass
+                continue
+            try:
+                c = raw_conn.cursor()
+                c.execute("SELECT 1")
+                c.fetchone()
+                raw_conn.rollback()
+                return PgConnWrapper(raw_conn, created_at=created_at, pooled=True)
+            except Exception:
+                try:
+                    raw_conn.close()
+                except Exception:
+                    pass
+        return PgConnWrapper(_open_raw_pg_conn(), pooled=True)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
@@ -175,6 +243,33 @@ def _sync_dedicated_product_images(conn, cur) -> None:
         invalidate_cache()
 
 
+_INDEX_STATEMENTS = [
+    "CREATE INDEX IF NOT EXISTS idx_orders_phone ON orders (phone)",
+    "CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders (created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_custom_repairs_phone ON custom_repairs (phone)",
+    "CREATE INDEX IF NOT EXISTS idx_password_resets_user_id ON password_resets (user_id)",
+    "CREATE INDEX IF NOT EXISTS idx_email_otps_email ON email_otps (email)",
+    "CREATE INDEX IF NOT EXISTS idx_email_logs_created_at ON email_logs (created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_whatsapp_logs_created_at ON whatsapp_logs (created_at)",
+]
+
+
+def _ensure_indexes(conn, cur) -> None:
+    """Create secondary query indexes once on existing databases without repeating DDL."""
+    cur.execute("SELECT value FROM settings WHERE key = 'schema_indexes_v1'")
+    row = cur.fetchone()
+    if row and row[0] == "1":
+        return
+    for idx_sql in _INDEX_STATEMENTS:
+        cur.execute(idx_sql)
+    cur.execute("SELECT COUNT(*) FROM settings WHERE key = 'schema_indexes_v1'")
+    if cur.fetchone()[0]:
+        cur.execute("UPDATE settings SET value = '1' WHERE key = 'schema_indexes_v1'")
+    else:
+        cur.execute("INSERT INTO settings (key, value) VALUES ('schema_indexes_v1', '1')")
+    conn.commit()
+
+
 def _init_db_locked() -> None:
     conn = get_conn()
     cur = conn.cursor()
@@ -195,6 +290,7 @@ def _init_db_locked() -> None:
         cur.fetchone()
         if r_cnt > 0 and p_cnt > 0:
             _sync_dedicated_product_images(conn, cur)
+            _ensure_indexes(conn, cur)
             conn.close()
             return
     except Exception:
@@ -349,6 +445,7 @@ def _init_db_locked() -> None:
     ]
     for stmt in statements:
         cur.execute(stmt)
+    _ensure_indexes(conn, cur)
 
     # Seed initial rates if missing
     cur.execute("SELECT COUNT(*) FROM rates WHERE id = 1")
@@ -902,6 +999,7 @@ def track_by_query(q: str) -> dict:
 
 
 def log_email(kind: str, to_email: str, provider: str, status: str, detail: str = "") -> None:
+    conn = None
     try:
         init_db()
         conn = get_conn()
@@ -913,9 +1011,11 @@ def log_email(kind: str, to_email: str, provider: str, status: str, detail: str 
             (kind[:40], (to_email or "")[:180], (provider or "")[:40], status[:30], (detail or "")[:300], now_str()),
         )
         conn.commit()
-        conn.close()
-    except Exception:
-        pass
+    except Exception as exc:
+        _LOG.warning("Failed to record email log", extra={"extra_data": {"err": str(exc)[:120]}})
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def list_email_logs(limit: int = 25) -> list[dict]:
@@ -943,6 +1043,34 @@ def list_users_admin(limit: int = 30) -> list[dict]:
             ).fetchall()
         ]
         return rows
+    finally:
+        conn.close()
+
+
+def export_backup_data() -> dict:
+    """Export non-secret business data (rates, products, orders, repairs, user summaries) for disaster recovery."""
+    init_db()
+    conn = get_conn()
+    try:
+        rates_row = conn.execute("SELECT * FROM rates WHERE id = 1").fetchone()
+        products_rows = [dict(r) for r in conn.execute("SELECT * FROM products ORDER BY id ASC").fetchall()]
+        orders_rows = [dict(r) for r in conn.execute("SELECT * FROM orders ORDER BY id DESC LIMIT 1000").fetchall()]
+        repairs_rows = [dict(r) for r in conn.execute("SELECT * FROM custom_repairs ORDER BY id DESC LIMIT 1000").fetchall()]
+        users_rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, full_name, phone, email, village_address, email_verified, created_at FROM users ORDER BY id ASC LIMIT 2000"
+            ).fetchall()
+        ]
+        return {
+            "exported_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "database_engine": "postgresql" if IS_POSTGRES else "sqlite",
+            "rates": dict(rates_row) if rates_row else None,
+            "products": products_rows,
+            "orders": orders_rows,
+            "custom_repairs": repairs_rows,
+            "users": users_rows,
+        }
     finally:
         conn.close()
 
@@ -1471,6 +1599,7 @@ def get_user_orders_and_repairs(phone_raw: str) -> dict:
 
 
 def log_email(kind: str, to_email: str, provider: str, status: str, detail: str = "") -> None:
+    conn = None
     try:
         init_db()
         conn = get_conn()
@@ -1482,9 +1611,11 @@ def log_email(kind: str, to_email: str, provider: str, status: str, detail: str 
             (kind[:40], (to_email or "")[:180], (provider or "")[:40], status[:30], (detail or "")[:300], now_str()),
         )
         conn.commit()
-        conn.close()
-    except Exception:
-        pass
+    except Exception as exc:
+        _LOG.warning("Failed to record email log", extra={"extra_data": {"err": str(exc)[:120]}})
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def list_email_logs(limit: int = 25) -> list[dict]:
@@ -1512,6 +1643,34 @@ def list_users_admin(limit: int = 30) -> list[dict]:
             ).fetchall()
         ]
         return rows
+    finally:
+        conn.close()
+
+
+def export_backup_data() -> dict:
+    """Export non-secret business data (rates, products, orders, repairs, user summaries) for disaster recovery."""
+    init_db()
+    conn = get_conn()
+    try:
+        rates_row = conn.execute("SELECT * FROM rates WHERE id = 1").fetchone()
+        products_rows = [dict(r) for r in conn.execute("SELECT * FROM products ORDER BY id ASC").fetchall()]
+        orders_rows = [dict(r) for r in conn.execute("SELECT * FROM orders ORDER BY id DESC LIMIT 1000").fetchall()]
+        repairs_rows = [dict(r) for r in conn.execute("SELECT * FROM custom_repairs ORDER BY id DESC LIMIT 1000").fetchall()]
+        users_rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, full_name, phone, email, village_address, email_verified, created_at FROM users ORDER BY id ASC LIMIT 2000"
+            ).fetchall()
+        ]
+        return {
+            "exported_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "database_engine": "postgresql" if IS_POSTGRES else "sqlite",
+            "rates": dict(rates_row) if rates_row else None,
+            "products": products_rows,
+            "orders": orders_rows,
+            "custom_repairs": repairs_rows,
+            "users": users_rows,
+        }
     finally:
         conn.close()
 

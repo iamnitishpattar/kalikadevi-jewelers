@@ -17,14 +17,19 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import db
+import infra
 import whatsapp
 from translations import CATEGORIES, TRANSLATIONS
 
 import mailer
 BASE_DIR = Path(__file__).resolve().parent
+_LOG = infra.get_logger("kalikadevi.app")
 ADMIN_PIN = os.environ.get("KALIKADEVI_ADMIN_PIN", "9980")
+if db.IS_POSTGRES and not os.environ.get("KALIKADEVI_ADMIN_PIN"):
+    _LOG.warning("Using default fallback ADMIN_PIN in PostgreSQL mode; set KALIKADEVI_ADMIN_PIN env var.")
 _ENV_SESSION_SECRET = os.environ.get("KALIKADEVI_SESSION_SECRET", "").strip()
 _RUNTIME_SESSION_SECRET = ""
 _SECRET_LOCK = threading.Lock()
@@ -163,8 +168,9 @@ def _startup_warm():
             r = db.get_rates()
             db.list_products(rates=r)
             db.get_all_settings()
-        except Exception:
-            pass
+            _LOG.info("Startup warm completed", extra={"extra_data": {"db": "postgresql" if db.IS_POSTGRES else "sqlite"}})
+        except Exception as exc:
+            _LOG.warning("Startup warm deferred/failed", extra={"extra_data": {"err": str(exc)[:160]}})
     threading.Thread(target=_warm, daemon=True).start()
 
 
@@ -179,6 +185,8 @@ class SecurityAndSessionMiddleware:
             await self.app(scope, receive, send)
             return
 
+        t0 = time.monotonic()
+        method = scope.get("method", "GET")
         path = scope.get("path", "")
         state = scope.setdefault("state", {})
         if path.startswith("/static/") or path in ("/health", "/sw.js", "/manifest.webmanifest"):
@@ -193,9 +201,11 @@ class SecurityAndSessionMiddleware:
                 proto = v_b.decode("latin1").split(",")[0].strip().lower()
                 break
         is_https = proto == "https" or scope.get("scheme") == "https"
+        status_holder = [200]
 
         async def send_wrapped(message):
             if message.get("type") == "http.response.start":
+                status_holder[0] = int(message.get("status", 200))
                 hdrs = list(message.get("headers", []))
                 existing = {k.lower() for k, _ in hdrs}
                 defaults = [
@@ -223,14 +233,47 @@ class SecurityAndSessionMiddleware:
                 message = {**message, "headers": hdrs}
             await send(message)
 
-        await self.app(scope, receive, send_wrapped)
+        try:
+            await self.app(scope, receive, send_wrapped)
+        finally:
+            status_code = status_holder[0]
+            if (not path.startswith("/static/") and path != "/health") or status_code >= 400:
+                ms = round((time.monotonic() - t0) * 1000, 1)
+                _LOG.info(
+                    "http_request",
+                    extra={"extra_data": {"method": method, "path": path, "status": status_code, "ms": ms}},
+                )
 
 
 app.add_middleware(SecurityAndSessionMiddleware)
 
 
+@app.exception_handler(StarletteHTTPException)
+async def _http_exception_handler(request: Request, exc: StarletteHTTPException):
+    if exc.status_code == 404 and not request.url.path.startswith("/api/") and not request.url.path.startswith("/static/"):
+        lang = get_lang(request.cookies.get("kj_lang"))
+        return templates.TemplateResponse(
+            request,
+            "error.html",
+            {
+                "lang": lang,
+                "t": TRANSLATIONS[lang],
+                "categories": CATEGORIES,
+                "status_code": 404,
+                "active_page": "",
+            },
+            status_code=404,
+        )
+    return JSONResponse(
+        {"detail": exc.detail},
+        status_code=exc.status_code,
+        headers=getattr(exc, "headers", None),
+    )
+
+
 @app.exception_handler(Exception)
 async def _safe_unhandled_exception(request: Request, exc: Exception):
+    _LOG.exception("Unhandled server exception", extra={"extra_data": {"path": request.url.path}})
     if request.url.path.startswith("/api/"):
         return JSONResponse({"detail": "Temporary server error. Please try again."}, status_code=500)
     return HTMLResponse(
@@ -256,19 +299,25 @@ def fetch_live_market_rates() -> dict:
     """
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
     try:
-        g_html = urllib.request.urlopen(
+        _, g_bytes = infra.http_fetch_with_retry(
             urllib.request.Request("https://www.goodreturns.in/gold-rates/bangalore.html", headers=headers),
             timeout=6,
-        ).read(512_000).decode("utf-8", errors="ignore")
+            attempts=2,
+            max_bytes=512_000,
+        )
+        g_html = g_bytes.decode("utf-8", errors="ignore")
         g_body = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", g_html[g_html.find("<body"):]))
         m24 = re.search(r"24K\s*(?:&nbsp;)?\s*Gold\s*(?:&nbsp;)?\s*/g\s*(?:&#x20b9;|₹)\s*([0-9,]+)", g_body)
         m22 = re.search(r"22K\s*(?:&nbsp;)?\s*Gold\s*(?:&nbsp;)?\s*/g\s*(?:&#x20b9;|₹)\s*([0-9,]+)", g_body)
         m18 = re.search(r"18K\s*(?:&nbsp;)?\s*Gold\s*(?:&nbsp;)?\s*/g\s*(?:&#x20b9;|₹)\s*([0-9,]+)", g_body)
 
-        s_html = urllib.request.urlopen(
+        _, s_bytes = infra.http_fetch_with_retry(
             urllib.request.Request("https://www.goodreturns.in/silver-rates/bangalore.html", headers=headers),
             timeout=6,
-        ).read(512_000).decode("utf-8", errors="ignore")
+            attempts=2,
+            max_bytes=512_000,
+        )
+        s_html = s_bytes.decode("utf-8", errors="ignore")
         s_body = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", s_html[s_html.find("<body"):]))
         ms = re.search(
             r"1 Kg\s+[A-Za-z]+\s+\d+,\s+\d+\s+(?:&#x20b9;|₹)\s*[0-9,]+\s+(?:&#x20b9;|₹)\s*[0-9,]+\s+(?:&#x20b9;|₹)\s*([0-9,]+)",
@@ -288,20 +337,20 @@ def fetch_live_market_rates() -> dict:
                 source="Karnataka Live Bullion (Excl. 3% GST)",
                 is_manual_override=0,
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        _LOG.warning("GoodReturns rate fetch fallback", extra={"extra_data": {"err": str(exc)[:120]}})
 
     try:
         req_au = urllib.request.Request("https://api.gold-api.com/price/XAU", headers={"User-Agent": "Mozilla/5.0"})
         req_ag = urllib.request.Request("https://api.gold-api.com/price/XAG", headers={"User-Agent": "Mozilla/5.0"})
         req_fx = urllib.request.Request("https://open.er-api.com/v6/latest/USD", headers={"User-Agent": "Mozilla/5.0"})
 
-        with urllib.request.urlopen(req_au, timeout=5) as r1:
-            xau_usd_oz = float(json.loads(r1.read().decode())["price"])
-        with urllib.request.urlopen(req_ag, timeout=5) as r2:
-            xag_usd_oz = float(json.loads(r2.read().decode())["price"])
-        with urllib.request.urlopen(req_fx, timeout=5) as r3:
-            usd_inr = float(json.loads(r3.read().decode())["rates"]["INR"])
+        _, b1 = infra.http_fetch_with_retry(req_au, timeout=5, attempts=2)
+        xau_usd_oz = float(json.loads(b1.decode())["price"])
+        _, b2 = infra.http_fetch_with_retry(req_ag, timeout=5, attempts=2)
+        xag_usd_oz = float(json.loads(b2.decode())["price"])
+        _, b3 = infra.http_fetch_with_retry(req_fx, timeout=5, attempts=2)
+        usd_inr = float(json.loads(b3.decode())["rates"]["INR"])
 
         gold_24k_10g = round((xau_usd_oz / 31.1034768) * usd_inr * 10 * 1.144 / 10) * 10
         gold_22k_10g = round(gold_24k_10g * 0.9166 / 10) * 10
@@ -316,7 +365,8 @@ def fetch_live_market_rates() -> dict:
             source="Live Bullion Spot Parity (INR)",
             is_manual_override=0,
         )
-    except Exception:
+    except Exception as exc:
+        _LOG.warning("Spot bullion fallback failed, keeping cached rates", extra={"extra_data": {"err": str(exc)[:120]}})
         return db.get_rates()
 
 
@@ -493,6 +543,7 @@ def admin_login(
     if not _check_rate_limit(_LOGIN_FAILS, ip, limit=5, window_sec=600):
         raise HTTPException(status_code=429, detail="Too many login attempts. Try again in 10 minutes.")
     if not hmac.compare_digest(pin.strip(), ADMIN_PIN):
+        _LOG.warning("Invalid admin PIN attempt", extra={"extra_data": {"ip": ip}})
         return templates.TemplateResponse(
             request,
             "admin.html",
@@ -528,6 +579,20 @@ def admin_logout():
     resp = RedirectResponse(url="/admin", status_code=302)
     resp.delete_cookie("kj_admin")
     return resp
+
+
+@app.get("/admin/backup.json")
+def admin_download_backup(kj_admin: Optional[str] = Cookie(default=None)):
+    if not _is_valid_admin_session(kj_admin):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    backup = db.export_backup_data()
+    _LOG.info("Admin JSON backup exported")
+    filename = f"kalikadevi-backup-{time.strftime('%Y%m%d')}.json"
+    return Response(
+        content=json.dumps(backup, ensure_ascii=False, indent=2),
+        media_type="application/json; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.post("/admin/rates")
@@ -703,7 +768,22 @@ def pwa_service_worker():
 
 @app.api_route("/health", methods=["GET", "HEAD"])
 def health_check():
-    return {"status": "ok", "database": "postgresql" if db.IS_POSTGRES else "sqlite"}
+    t0 = time.monotonic()
+    engine = "postgresql" if db.IS_POSTGRES else "sqlite"
+    try:
+        conn = db.get_conn()
+        try:
+            conn.execute("SELECT 1").fetchone()
+        finally:
+            conn.close()
+        return {
+            "status": "ok",
+            "database": engine,
+            "db_ms": round((time.monotonic() - t0) * 1000, 1),
+        }
+    except Exception as exc:
+        _LOG.error("Health check DB failure", extra={"extra_data": {"err": str(exc)[:160]}})
+        return JSONResponse({"status": "degraded", "database": engine}, status_code=503)
 
 
 # --- JSON REST APIs ---

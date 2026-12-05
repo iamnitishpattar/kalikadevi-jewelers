@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block content %}
+<section id="hero" style="min-height: 22em; padding-bottom: 5.5em;">
+    <div aria-hidden="true" id="dark"></div>
+    <div class="container hero-content">
+        <div class="heroText">
+            <h1 id="home-h">404 — {{ 'Page Not Found' if lang == 'en' else 'ಪುಟ ಕಂಡುಬಂದಿಲ್ಲ' }}</h1>
+            <h2>{{ 'The page you requested does not exist or may have moved.' if lang == 'en' else 'ನೀವು ಹುಡುಕುತ್ತಿರುವ ಪುಟ ಲಭ್ಯವಿಲ್ಲ ಅಥವಾ ಸ್ಥಳಾಂತರಗೊಂಡಿದೆ.' }}</h2>
+        </div>
+    </div>
+    <div aria-hidden="true" class="white-clip"></div>
+    <div aria-hidden="true" class="red-clip"></div>
+</section>
+
+<section class="standard" style="padding-top: 2em;">
+    <div class="container">
+        <div class="panel-box" style="max-width: 34em; margin: 1em auto; text-align: center;">
+            <span class="sub">Kalikadevi Jewelers • Kokatnur</span>
+            <h2 style="margin: 0.4em 0 0.6em;">{{ 'Need help finding gold ornaments or tracking an order?' if lang == 'en' else 'ಚಿನ್ನಾಭರಣ ಅಥವಾ ಆರ್ಡರ್ ಮಾಹಿತಿ ಬೇಕೇ?' }}</h2>
+            <p style="font-size: 0.85em; opacity: 0.88; margin-bottom: 1.4em;">
+                {{ 'Return to the home page to browse live 24K/22K gold rates, order ornaments, or track your existing request.' if lang == 'en' else 'ಇಂದಿನ ಲೈವ್ ಚಿನ್ನದ ದರ ನೋಡಲು, ಆಭರಣ ಆರ್ಡರ್ ಮಾಡಲು ಅಥವಾ ಆರ್ಡರ್ ಟ್ರ್ಯಾಕ್ ಮಾಡಲು ಮುಖಪುಟಕ್ಕೆ ಹಿಂತಿರುಗಿ.' }}
+            </p>
+            <div style="display:flex; justify-content:center; gap:0.8em; flex-wrap:wrap;">
+                <a href="/" class="button-solid" style="margin:0;">{{ t.nav_home }}</a>
+                <a href="/#order-catalog" class="button-outline-red">{{ t.nav_order }}</a>
+                <a href="/track" class="button-outline-red">{{ t.nav_track }}</a>
+            </div>
+        </div>
+    </div>
+</section>
+{% endblock %}

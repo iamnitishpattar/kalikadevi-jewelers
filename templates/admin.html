@@ -27,7 +27,8 @@
             </form>
         </div>
         {% else %}
-        <div style="text-align: right; margin-bottom: 1em;">
+        <div style="display:flex; justify-content:flex-end; align-items:center; flex-wrap:wrap; gap:0.7em; margin-bottom: 1em;">
+            <a href="/admin/backup.json" class="button-outline-red">{{ 'Download JSON Backup' if lang == 'en' else 'JSON ಬ್ಯಾಕಪ್ ಡೌನ್‌ಲೋಡ್' }}</a>
             <a href="/admin/logout" class="button-transparent" style="color: #fa2044; border-color: #fa2044;">Logout</a>
         </div>
 

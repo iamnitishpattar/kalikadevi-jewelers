@@ -5,6 +5,9 @@ import urllib.parse
 import urllib.request
 
 import db
+import infra
+
+_LOG = infra.get_logger("kalikadevi.whatsapp")
 
 SELLER_PHONE_DEFAULT = "919980084378"
 
@@ -189,10 +192,11 @@ def send_cloud_whatsapp(to_phone: str, message_text: str) -> tuple[bool, str]:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            body = resp.read().decode("utf-8", errors="replace")
-            return True, f"HTTP {resp.status}: {body[:160]}"
+        status, body_bytes = infra.http_fetch_with_retry(req, timeout=8, attempts=2)
+        body = body_bytes.decode("utf-8", errors="replace")
+        return True, f"HTTP {status}: {body[:160]}"
     except Exception as exc:
+        _LOG.warning("WhatsApp Cloud API send failed", extra={"extra_data": {"err": str(exc)[:160]}})
         return False, str(exc)[:200]
 
 

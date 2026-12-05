@@ -2,4 +2,8 @@
 __pycache__/
 *.pyc
 kalikadevi.db
+*.db-journal
+*.db-wal
+.pytest_cache/
+.ruff_cache/
 .env

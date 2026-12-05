@@ -20,6 +20,9 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
 import db
+import infra
+
+_LOG = infra.get_logger("kalikadevi.mailer")
 
 
 def get_email_config() -> dict[str, str]:
@@ -101,17 +104,17 @@ def send_email(to_email: str, subject: str, html_body: str, text_body: str) -> t
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=12) as resp:
-                raw = resp.read().decode("utf-8", errors="ignore")
-                try:
-                    parsed = json.loads(raw)
-                    if parsed.get("ok"):
-                        return True, "Sent via Gmail (Apps Script)"
-                    return False, str(parsed.get("error") or "Apps Script error")[:160]
-                except Exception:
-                    if 200 <= resp.status < 300:
-                        return True, "Sent via Google Apps Script"
-                    return False, f"Apps Script HTTP {resp.status}"
+            status, body_bytes = infra.http_fetch_with_retry(req, timeout=12, attempts=2)
+            raw = body_bytes.decode("utf-8", errors="ignore")
+            try:
+                parsed = json.loads(raw)
+                if parsed.get("ok"):
+                    return True, "Sent via Gmail (Apps Script)"
+                return False, str(parsed.get("error") or "Apps Script error")[:160]
+            except Exception:
+                if 200 <= status < 300:
+                    return True, "Sent via Google Apps Script"
+                return False, f"Apps Script HTTP {status}"
 
         if provider == "brevo":
             if not from_email:
@@ -133,10 +136,10 @@ def send_email(to_email: str, subject: str, html_body: str, text_body: str) -> t
                 },
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                if 200 <= resp.status < 300:
-                    return True, "Sent via Brevo"
-                return False, f"Brevo HTTP {resp.status}"
+            status, _ = infra.http_fetch_with_retry(req, timeout=8, attempts=2)
+            if 200 <= status < 300:
+                return True, "Sent via Brevo"
+            return False, f"Brevo HTTP {status}"
 
         if provider == "resend":
             sender = f"{sender_name} <{from_email}>" if from_email else "Kalikadevi Jewelers <onboarding@resend.dev>"
@@ -157,10 +160,10 @@ def send_email(to_email: str, subject: str, html_body: str, text_body: str) -> t
                 },
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                if 200 <= resp.status < 300:
-                    return True, "Sent via Resend"
-                return False, f"Resend HTTP {resp.status}"
+            status, _ = infra.http_fetch_with_retry(req, timeout=8, attempts=2)
+            if 200 <= status < 300:
+                return True, "Sent via Resend"
+            return False, f"Resend HTTP {status}"
 
         if provider == "gmail_smtp":
             if not from_email:
@@ -182,11 +185,13 @@ def send_email(to_email: str, subject: str, html_body: str, text_body: str) -> t
 
     except urllib.error.HTTPError as exc:
         try:
-            err_body = exc.read().decode("utf-8", errors="ignore")[:180]
+            err_body = exc.read(512).decode("utf-8", errors="ignore")[:180]
         except Exception:
             err_body = str(exc)
+        _LOG.warning("Email HTTP failure", extra={"extra_data": {"provider": provider, "status": exc.code}})
         return False, f"Provider HTTP {exc.code}: {err_body}"
     except Exception as exc:
+        _LOG.warning("Email dispatch error", extra={"extra_data": {"provider": provider, "err": str(exc)[:160]}})
         return False, f"Email dispatch error: {str(exc)[:160]}"
 
 
