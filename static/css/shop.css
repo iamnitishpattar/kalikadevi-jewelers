@@ -1047,3 +1047,58 @@ body:not(.dark-mode) .copy-upi-btn {
     grid-template-columns: 1fr;
   }
 }
+
+.role-pill {
+  display: inline-block;
+  padding: 0.2em 0.55em;
+  border-radius: 0.2em;
+  background: var(--primary);
+  color: #fff;
+  font-size: 0.72em;
+  font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+  vertical-align: middle;
+}
+
+.admin-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6em;
+  align-items: center;
+  margin: 0.8em 0;
+}
+
+.admin-filter-row input,
+.admin-filter-row select {
+  padding: 0.45em 0.75em;
+  font-size: 0.78em;
+  border: 1px solid rgba(250, 32, 68, 0.5);
+  background: #fff;
+  color: #292929;
+  min-width: 11em;
+}
+
+body.dark-mode .admin-filter-row input,
+body.dark-mode .admin-filter-row select,
+body.dark-mode .admin-status-form input,
+body.dark-mode .admin-status-form select {
+  background: #141212;
+  color: #fff;
+}
+
+.admin-status-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+  min-width: 11.5em;
+}
+
+.admin-status-form input,
+.admin-status-form select {
+  padding: 0.32em 0.5em;
+  font-size: 0.74em;
+  border: 1px solid rgba(250, 32, 68, 0.45);
+}
+
+.admin-edit-drawer {
+  margin-top: 0.4em;
+}

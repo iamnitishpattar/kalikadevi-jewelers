@@ -3,6 +3,7 @@ import io
 import json
 import os
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -670,3 +671,255 @@ def test_bullion_rate_plausibility_and_spike_guard(client):
             saved_before["source"],
             is_manual_override=int(saved_before.get("is_manual_override") or 0),
         )
+
+
+def _login_owner_pin(client, pin="9980", totp_code=""):
+    client.cookies.clear()
+    return client.post(
+        "/admin/login",
+        data={"pin": pin, "totp_code": totp_code},
+        follow_redirects=False,
+    )
+
+
+def test_admin_product_edit_and_soft_archive(client):
+    r_login = _login_owner_pin(client)
+    assert r_login.status_code == 303
+
+    r_add = client.post(
+        "/admin/products",
+        data={
+            "category": "bangles",
+            "metal": "22K Gold",
+            "name_en": "Sprint2 Test Kada",
+            "name_kn": "ಟೆಸ್ಟ್ ಕಡಗ",
+            "weight_grams": "12.0",
+            "making_charge": "2400",
+            "image_url": "/static/images/ornament-bangles.jpg",
+            "desc_en": "Original desc",
+            "desc_kn": "ಮೂಲ ವಿವರ",
+            "stock_status": "in_stock",
+            "net_weight_grams": "11.5",
+            "huid_code": "",
+        },
+        follow_redirects=False,
+    )
+    assert r_add.status_code == 303
+
+    prods = [p for p in db.list_products(include_archived=True) if p["name_en"] == "Sprint2 Test Kada"]
+    assert len(prods) == 1
+    pid = prods[0]["id"]
+    slug = prods[0]["slug"]
+
+    try:
+        r_edit = client.post(
+            f"/admin/products/{pid}/edit",
+            data={
+                "category": "bangles",
+                "metal": "22K Gold",
+                "name_en": "Sprint2 Edited Kada",
+                "name_kn": "ತಿದ್ದುಪಡಿ ಕಡಗ",
+                "weight_grams": "12.5",
+                "making_charge": "2900",
+                "image_url": "/static/images/ornament-kids.jpg",
+                "desc_en": "Updated desc",
+                "desc_kn": "ಹೊಸ ವಿವರ",
+                "stock_status": "made_to_order",
+                "net_weight_grams": "12.0",
+                "huid_code": "ab12cd",
+            },
+            follow_redirects=False,
+        )
+        assert r_edit.status_code == 303
+
+        edited = db.get_product(pid)
+        assert edited["name_en"] == "Sprint2 Edited Kada"
+        assert edited["stock_status"] == "made_to_order"
+        assert edited["net_weight_grams"] == 12.0
+        assert edited["huid_code"] == "AB12CD"
+
+        r_arch = client.post(f"/admin/products/{pid}/archive", data={"archived": "1"}, follow_redirects=False)
+        assert r_arch.status_code == 303
+        assert all(p["id"] != pid for p in client.get("/api/products").json()["products"])
+        assert client.get(f"/product/{slug}").status_code == 404
+        assert "Sprint2 Edited Kada" in client.get("/admin?show_archived=1").text
+
+        r_rest = client.post(f"/admin/products/{pid}/archive", data={"archived": "0"}, follow_redirects=False)
+        assert r_rest.status_code == 303
+        assert any(p["id"] == pid for p in client.get("/api/products").json()["products"])
+    finally:
+        conn = db.get_conn()
+        try:
+            conn.execute("DELETE FROM products WHERE id = ?", (pid,))
+            conn.commit()
+        finally:
+            conn.close()
+        db.invalidate_cache()
+        client.cookies.clear()
+
+
+def test_admin_rate_override_reason_and_history(client):
+    saved_before = db.get_rates()
+    assert _login_owner_pin(client).status_code == 303
+    try:
+        r_no_reason = client.post(
+            "/admin/rates",
+            data={
+                "gold_24k_10g": "95000",
+                "gold_22k_10g": "87000",
+                "gold_18k_10g": "71000",
+                "silver_1kg": "105000",
+                "source": "Manual Test",
+                "override_reason": "",
+            },
+            follow_redirects=False,
+        )
+        assert r_no_reason.status_code == 400
+
+        r_ok = client.post(
+            "/admin/rates",
+            data={
+                "gold_24k_10g": "95000",
+                "gold_22k_10g": "87000",
+                "gold_18k_10g": "71000",
+                "silver_1kg": "105000",
+                "source": "Kokatnur Shop Rate",
+                "override_reason": "Morning festival adjustment",
+            },
+            follow_redirects=False,
+        )
+        assert r_ok.status_code == 303
+        hist = db.list_rate_history(5)
+        assert hist and hist[0]["reason"] == "Morning festival adjustment"
+        assert hist[0]["actor"] == "Owner (PIN)"
+        audits = db.list_audit_logs(10)
+        assert any(a["action"] == "rates_override" for a in audits)
+    finally:
+        db.update_rates(
+            saved_before["gold_24k_10g"],
+            saved_before["gold_22k_10g"],
+            saved_before["gold_18k_10g"],
+            saved_before["silver_1kg"],
+            saved_before["source"],
+            is_manual_override=int(saved_before.get("is_manual_override") or 0),
+        )
+        client.cookies.clear()
+
+
+def test_order_lifecycle_transition_guardrails_and_private_notes(client):
+    sample_id = db.list_products()[0]["id"]
+    order = db.create_order(
+        customer_name="Sprint2 Buyer",
+        phone="9876500112",
+        village_address="Kokatnur",
+        payment_mode="pay_at_shop",
+        delivery_mode="shop_pickup",
+        advance_amount=0,
+        advance_ref="",
+        items=[{"product_id": sample_id, "quantity": 1}],
+    )
+    oid = order["id"]
+    ocode = order["order_code"]
+    assert _login_owner_pin(client).status_code == 303
+    try:
+        r_done = client.post(
+            f"/admin/orders/{oid}/status",
+            data={
+                "status": "completed",
+                "status_note": "Handed over after weighing",
+                "internal_notes": "VIP_SECRET_NOTE_99",
+            },
+            follow_redirects=False,
+        )
+        assert r_done.status_code == 303
+
+        # Backward / terminal jumps blocked cleanly
+        assert client.post(f"/admin/orders/{oid}/status", data={"status": "pending"}).status_code == 400
+        assert client.post(f"/admin/orders/{oid}/status", data={"status": "cancelled"}).status_code == 400
+
+        # Admin filter works and public track never leaks internal_notes
+        r_adm = client.get(f"/admin?order_q={ocode}&order_status=completed")
+        assert r_adm.status_code == 200
+        assert "VIP_SECRET_NOTE_99" in r_adm.text
+        r_trk = client.get(f"/api/track?q={ocode}")
+        assert r_trk.status_code == 200
+        assert "VIP_SECRET_NOTE_99" not in r_trk.text
+    finally:
+        client.cookies.clear()
+
+
+def test_admin_staff_roles_permissions_and_totp_2fa(client):
+    u, err = db.create_user("Ramesh Staff", "9845001122", "ramesh.staff@example.com", "Sindagi", "StaffPass#2026")
+    assert err is None
+    assert _login_owner_pin(client).status_code == 303
+    try:
+        r_role = client.post(
+            "/admin/users/role",
+            data={"identifier": "9845001122", "role": "staff"},
+            follow_redirects=False,
+        )
+        assert r_role.status_code == 303
+
+        # Staff logs in via account credentials
+        client.cookies.clear()
+        r_staff_login = client.post(
+            "/admin/login",
+            data={"identifier": "9845001122", "password": "StaffPass#2026"},
+            follow_redirects=False,
+        )
+        assert r_staff_login.status_code == 303
+        assert client.get("/admin").status_code == 200
+
+        # Staff blocked from owner/manager restricted actions (HTTP 403)
+        assert client.post("/admin/backup.json").status_code == 403
+        assert client.post("/admin/users/role", data={"identifier": "9845001122", "role": "owner"}).status_code == 403
+        assert client.post(
+            "/admin/rates",
+            data={
+                "gold_24k_10g": "90000",
+                "gold_22k_10g": "82500",
+                "gold_18k_10g": "67500",
+                "silver_1kg": "95000",
+                "source": "Staff Attempt",
+                "override_reason": "Trying override",
+            },
+        ).status_code == 403
+        assert client.post(
+            "/admin/products",
+            data={
+                "category": "rings",
+                "metal": "22K Gold",
+                "name_en": "X",
+                "name_kn": "X",
+                "weight_grams": "5",
+                "making_charge": "500",
+                "image_url": "/static/images/ornament-rings.jpg",
+                "desc_en": "X",
+                "desc_kn": "X",
+            },
+        ).status_code == 403
+
+        # Owner TOTP 2FA start -> confirm -> verify login enforcement -> disable
+        assert _login_owner_pin(client).status_code == 303
+        assert client.post("/admin/security/totp", data={"action": "start"}, follow_redirects=False).status_code == 303
+        pending_sec = db.get_setting("owner_totp_pending")
+        assert len(pending_sec) >= 16
+        code_now = db._totp_at(pending_sec, int(time.time()) // 30)
+        assert client.post(
+            "/admin/security/totp",
+            data={"action": "confirm", "totp_code": code_now},
+            follow_redirects=False,
+        ).status_code == 303
+
+        # PIN without TOTP rejected; PIN + valid TOTP succeeds
+        assert _login_owner_pin(client, pin="9980", totp_code="").status_code == 401
+        assert _login_owner_pin(client, pin="9980", totp_code=code_now).status_code == 303
+    finally:
+        if db.get_setting("owner_totp_enabled") == "1":
+            sec = db.get_setting("owner_totp_secret")
+            code_clean = db._totp_at(sec, int(time.time()) // 30)
+            _login_owner_pin(client, pin="9980", totp_code=code_clean)
+            client.post("/admin/security/totp", data={"action": "disable", "confirm_pin": "9980"}, follow_redirects=False)
+        db.set_setting("owner_totp_pending", "")
+        db.set_user_role_by_identifier("9845001122", "buyer")
+        client.cookies.clear()

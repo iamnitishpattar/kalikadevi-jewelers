@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import json
@@ -85,28 +86,62 @@ def _check_rate_limit(bucket: dict[str, list[float]], key: str, limit: int, wind
         return True
 
 
-def _sign_admin_session() -> str:
+def _sign_admin_session(actor: str = "Owner (PIN)", role: str = "owner") -> str:
+    clean_role = role if role in db.ADMIN_ROLES else "owner"
     ts = str(int(time.time()))
     nonce = secrets.token_hex(8)
-    payload = f"{ts}.{nonce}"
+    actor_b64 = base64.urlsafe_b64encode((actor or "owner")[:64].encode("utf-8")).decode("ascii").rstrip("=")
+    payload = f"{ts}.{nonce}.{clean_role}.{actor_b64}"
     sig = hmac.new(_get_session_secret().encode(), payload.encode(), hashlib.sha256).hexdigest()
     return f"{payload}.{sig}"
 
 
-def _is_valid_admin_session(cookie_val: Optional[str]) -> bool:
-    if not cookie_val:
-        return False
+def _parse_admin_session(cookie_val: Optional[str]) -> Optional[dict]:
+    if not cookie_val or len(cookie_val) > 512:
+        return None
     parts = cookie_val.split(".")
-    if len(parts) != 3:
-        return False
-    ts_str, nonce, sig = parts
-    if not ts_str.isdigit():
-        return False
-    age = time.time() - int(ts_str)
-    if age < -60 or age > 60 * 60 * 12:
-        return False
-    expected = hmac.new(_get_session_secret().encode(), f"{ts_str}.{nonce}".encode(), hashlib.sha256).hexdigest()
-    return hmac.compare_digest(sig, expected)
+    if len(parts) == 3:
+        ts_str, nonce, sig = parts
+        if not ts_str.isdigit():
+            return None
+        age = time.time() - int(ts_str)
+        if age < -60 or age > 60 * 60 * 12:
+            return None
+        expected = hmac.new(_get_session_secret().encode(), f"{ts_str}.{nonce}".encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            return None
+        return {"actor": "Owner (PIN)", "role": "owner"}
+    if len(parts) == 5:
+        ts_str, nonce, role, actor_b64, sig = parts
+        if not ts_str.isdigit() or role not in db.ADMIN_ROLES:
+            return None
+        age = time.time() - int(ts_str)
+        if age < -60 or age > 60 * 60 * 12:
+            return None
+        payload = f"{ts_str}.{nonce}.{role}.{actor_b64}"
+        expected = hmac.new(_get_session_secret().encode(), payload.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            return None
+        try:
+            pad = "=" * ((-len(actor_b64)) % 4)
+            actor = base64.urlsafe_b64decode(actor_b64 + pad).decode("utf-8")
+        except Exception:
+            actor = role
+        return {"actor": actor or role, "role": role}
+    return None
+
+
+def _is_valid_admin_session(cookie_val: Optional[str]) -> bool:
+    return _parse_admin_session(cookie_val) is not None
+
+
+def _require_admin(kj_admin: Optional[str], allowed_roles: Optional[set[str]] = None) -> dict:
+    sess = _parse_admin_session(kj_admin)
+    if not sess:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    if allowed_roles and sess["role"] not in allowed_roles:
+        raise HTTPException(status_code=403, detail="Insufficient permission for this action")
+    return sess
 
 
 def _verify_same_origin(request: Request) -> None:
@@ -369,6 +404,8 @@ def fetch_live_market_rates() -> dict:
                     silver_1kg=silver_1kg,
                     source="Karnataka Live Bullion (Excl. 3% GST)",
                     is_manual_override=0,
+                    actor="system",
+                    reason="Automated live market bullion feed",
                 )
     except Exception as exc:
         _LOG.warning("GoodReturns rate fetch fallback", extra={"extra_data": {"err": str(exc)[:120]}})
@@ -400,6 +437,8 @@ def fetch_live_market_rates() -> dict:
             silver_1kg=silver_1kg,
             source="Live Bullion Spot Parity (INR)",
             is_manual_override=0,
+            actor="system",
+            reason="Automated live spot parity fallback",
         )
     except Exception as exc:
         _LOG.warning("Spot bullion fallback failed, keeping cached rates", extra={"extra_data": {"err": str(exc)[:120]}})
@@ -585,33 +624,56 @@ def _dispatch_whatsapp(ref_code: str, role: str, phone: str, text: str) -> None:
 @app.get("/admin", response_class=HTMLResponse)
 def admin_page(
     request: Request,
+    order_q: str = "",
+    order_status: str = "all",
+    repair_q: str = "",
+    repair_status: str = "all",
+    show_archived: str = "0",
+    msg: str = "",
+    err: str = "",
     kj_lang: Optional[str] = Cookie(default=None),
     kj_admin: Optional[str] = Cookie(default=None),
 ):
     lang = get_lang(kj_lang)
-    authed = _is_valid_admin_session(kj_admin)
+    admin_sess = _parse_admin_session(kj_admin)
+    authed = admin_sess is not None
     orders = []
     repairs = []
+    products = []
     wa_logs = []
     email_logs = []
     registered_users = []
+    rate_history = []
+    audit_logs = []
+    status_history = []
+    owner_totp_enabled = db.get_setting("owner_totp_enabled") == "1"
+    pending_totp_secret = ""
+    pending_totp_uri = ""
     if authed:
-        conn = db.get_conn()
-        try:
-            orders = [dict(r) for r in conn.execute("SELECT * FROM orders ORDER BY id DESC LIMIT 200").fetchall()]
-            for o in orders:
-                o["items"] = json.loads(o["items_json"])
-                msg = whatsapp.format_status_update_message(o["order_code"], o["customer_name"], o["status"], lang)
-                o["wa_buyer_url"] = whatsapp.build_wa_link(o["phone"], msg)
-            repairs = [dict(r) for r in conn.execute("SELECT * FROM custom_repairs ORDER BY id DESC LIMIT 200").fetchall()]
-            for r in repairs:
-                msg = whatsapp.format_status_update_message(r["request_code"], r["customer_name"], r["status"], lang)
-                r["wa_buyer_url"] = whatsapp.build_wa_link(r["phone"], msg)
-        finally:
-            conn.close()
+        orders = db.list_admin_orders(q=order_q, status=order_status)
+        for o in orders:
+            o["items"] = json.loads(o["items_json"])
+            o_msg = whatsapp.format_status_update_message(o["order_code"], o["customer_name"], o["status"], lang)
+            o["wa_buyer_url"] = whatsapp.build_wa_link(o["phone"], o_msg)
+        repairs = db.list_admin_repairs(q=repair_q, status=repair_status)
+        for r in repairs:
+            r_msg = whatsapp.format_status_update_message(r["request_code"], r["customer_name"], r["status"], lang)
+            r["wa_buyer_url"] = whatsapp.build_wa_link(r["phone"], r_msg)
+        products = db.list_products(include_archived=True)
+        if show_archived != "1":
+            products = [p for p in products if not p.get("is_archived")]
         wa_logs = db.list_whatsapp_logs(25)
         email_logs = db.list_email_logs(20)
-        registered_users = db.list_users_admin(25)
+        registered_users = db.list_users_admin(40)
+        rate_history = db.list_rate_history(20)
+        audit_logs = db.list_audit_logs(40)
+        status_history = db.list_status_history(60)
+        if admin_sess["role"] == "owner" and not owner_totp_enabled:
+            pending_totp_secret = db.get_setting("owner_totp_pending", "")
+            if pending_totp_secret:
+                pending_totp_uri = (
+                    f"otpauth://totp/KalikadeviGold:Owner?secret={pending_totp_secret}&issuer=KalikadeviGold"
+                )
     wa_cfg = whatsapp.get_wa_config()
     safe_wa_cfg = {
         "has_token": bool(wa_cfg["token"]),
@@ -627,6 +689,17 @@ def admin_page(
         "api_key_masked": ("••••••••" + raw_ekey[-4:]) if len(raw_ekey) > 6 else ("••••••" if raw_ekey else ""),
     }
 
+    flash_msgs = {
+        "rates_updated": "Gold & silver rates saved and logged to Rate History.",
+        "product_added": "New ornament added to catalogue.",
+        "product_updated": "Ornament details saved.",
+        "product_archived": "Ornament archive state updated.",
+        "status_updated": "Order / repair status updated.",
+        "role_updated": "Staff role permissions updated.",
+        "totp_pending": "Authenticator key generated — enter a 6-digit code below to activate 2FA.",
+        "totp_enabled": "Owner 2FA Authenticator enabled.",
+        "totp_disabled": "Owner 2FA disabled.",
+    }
     return templates.TemplateResponse(
         request,
         "admin.html",
@@ -636,9 +709,24 @@ def admin_page(
             "categories": CATEGORIES,
             "rates": db.get_rates(),
             "authed": authed,
-            "error": None,
+            "admin_session": admin_sess or {"actor": "", "role": ""},
+            "error": err or None,
+            "flash_msg": flash_msgs.get(msg),
             "orders": orders,
             "repairs": repairs,
+            "products": products,
+            "order_q": order_q,
+            "order_status": order_status,
+            "repair_q": repair_q,
+            "repair_status": repair_status,
+            "show_archived": show_archived,
+            "allowed_transitions": db.ALLOWED_TRANSITIONS,
+            "rate_history": rate_history,
+            "audit_logs": audit_logs,
+            "status_history": status_history,
+            "owner_totp_enabled": owner_totp_enabled,
+            "pending_totp_secret": pending_totp_secret,
+            "pending_totp_uri": pending_totp_uri,
             "wa_configured": whatsapp.is_cloud_api_configured(),
             "wa_cfg": safe_wa_cfg,
             "wa_logs": wa_logs,
@@ -651,10 +739,35 @@ def admin_page(
     )
 
 
+def _render_admin_login_error(request: Request, lang: str, err_msg: str):
+    return templates.TemplateResponse(
+        request,
+        "admin.html",
+        {
+            "lang": lang,
+            "t": TRANSLATIONS[lang],
+            "categories": CATEGORIES,
+            "rates": db.get_rates(),
+            "authed": False,
+            "admin_session": {"actor": "", "role": ""},
+            "error": err_msg,
+            "owner_totp_enabled": db.get_setting("owner_totp_enabled") == "1",
+            "orders": [],
+            "repairs": [],
+            "products": [],
+            "active_page": "admin",
+        },
+        status_code=401,
+    )
+
+
 @app.post("/admin/login")
 def admin_login(
     request: Request,
-    pin: str = Form(...),
+    pin: str = Form(""),
+    identifier: str = Form(""),
+    password: str = Form(""),
+    totp_code: str = Form(""),
     kj_lang: Optional[str] = Cookie(default=None),
 ):
     _verify_same_origin(request)
@@ -662,30 +775,42 @@ def admin_login(
     ip = _client_ip(request)
     if not _check_rate_limit(_LOGIN_FAILS, ip, limit=5, window_sec=600):
         raise HTTPException(status_code=429, detail="Too many login attempts. Try again in 10 minutes.")
-    if not hmac.compare_digest(pin.strip(), ADMIN_PIN):
-        _LOG.warning("Invalid admin PIN attempt", extra={"extra_data": {"ip": ip}})
-        return templates.TemplateResponse(
-            request,
-            "admin.html",
-            {
-                "lang": lang,
-                "t": TRANSLATIONS[lang],
-                "categories": CATEGORIES,
-                "rates": db.get_rates(),
-                "authed": False,
-                "error": "Invalid Owner PIN",
-                "orders": [],
-                "repairs": [],
-                "active_page": "admin",
-            },
-            status_code=401,
-        )
+
+    clean_id = (identifier or "").strip()
+    actor = ""
+    role = ""
+    if clean_id:
+        user = db.authenticate_user(clean_id, password)
+        if not user or user.get("role") not in db.ADMIN_ROLES:
+            _LOG.warning("Invalid staff admin login", extra={"extra_data": {"ip": ip, "id": clean_id[:40]}})
+            db.log_audit(clean_id[:60], "unknown", "admin_login_failed", "staff_auth", ip_address=ip)
+            return _render_admin_login_error(request, lang, "Invalid staff credentials or missing admin role")
+        totp_on, totp_sec = db.get_user_totp_secret(int(user["id"]))
+        if totp_on and not db.verify_totp(totp_sec, totp_code):
+            db.log_audit(user["phone"], user["role"], "admin_totp_failed", "staff_auth", ip_address=ip)
+            return _render_admin_login_error(request, lang, "Invalid 6-digit Authenticator code")
+        actor = f"{user['full_name']} ({user['phone']})"
+        role = user["role"]
+    else:
+        if not pin.strip() or not hmac.compare_digest(pin.strip(), ADMIN_PIN):
+            _LOG.warning("Invalid admin PIN attempt", extra={"extra_data": {"ip": ip}})
+            db.log_audit("pin_attempt", "unknown", "admin_login_failed", "owner_pin", ip_address=ip)
+            return _render_admin_login_error(request, lang, "Invalid Owner PIN")
+        if db.get_setting("owner_totp_enabled") == "1":
+            owner_sec = db.get_setting("owner_totp_secret", "")
+            if not db.verify_totp(owner_sec, totp_code):
+                db.log_audit("Owner (PIN)", "owner", "admin_totp_failed", "owner_pin", ip_address=ip)
+                return _render_admin_login_error(request, lang, "Enter valid 6-digit Authenticator 2FA code")
+        actor = "Owner (PIN)"
+        role = "owner"
+
     with _RATE_LOCK:
         _LOGIN_FAILS.pop(ip, None)
+    db.log_audit(actor, role, "admin_login", "session", ip_address=ip)
     resp = RedirectResponse(url="/admin", status_code=303)
     resp.set_cookie(
         "kj_admin",
-        _sign_admin_session(),
+        _sign_admin_session(actor=actor, role=role),
         httponly=True,
         samesite="lax",
         secure=_is_https(request),
@@ -704,9 +829,9 @@ def admin_logout():
 @app.post("/admin/backup.json")
 def admin_download_backup(request: Request, kj_admin: Optional[str] = Cookie(default=None)):
     _verify_same_origin(request)
-    if not _is_valid_admin_session(kj_admin):
-        raise HTTPException(status_code=401, detail="Unauthorized")
+    sess = _require_admin(kj_admin, {"owner"})
     backup = db.export_backup_data()
+    db.log_audit(sess["actor"], sess["role"], "backup_export", "kalikadevi-backup", ip_address=_client_ip(request))
     _LOG.info("Admin JSON backup exported")
     filename = f"kalikadevi-backup-{time.strftime('%Y%m%d')}.json"
     return Response(
@@ -724,15 +849,78 @@ def admin_save_rates(
     gold_18k_10g: float = Form(...),
     silver_1kg: float = Form(...),
     source: str = Form(...),
+    override_reason: str = Form(""),
     kj_admin: Optional[str] = Cookie(default=None),
 ):
     _verify_same_origin(request)
-    if not _is_valid_admin_session(kj_admin):
-        raise HTTPException(status_code=401, detail="Unauthorized")
+    sess = _require_admin(kj_admin, {"owner"})
+    clean_reason = (override_reason or "").strip()
+    if len(clean_reason) < 3:
+        raise HTTPException(status_code=400, detail="Rate override reason must be at least 3 characters")
     if min(gold_24k_10g, gold_22k_10g, gold_18k_10g, silver_1kg) <= 0:
         raise HTTPException(status_code=400, detail="Rates must be positive numbers")
-    db.update_rates(gold_24k_10g, gold_22k_10g, gold_18k_10g, silver_1kg, source.strip()[:120], 1)
-    return RedirectResponse(url="/admin", status_code=303)
+    db.update_rates(
+        gold_24k_10g,
+        gold_22k_10g,
+        gold_18k_10g,
+        silver_1kg,
+        source.strip()[:120],
+        1,
+        actor=sess["actor"],
+        reason=clean_reason[:240],
+    )
+    db.log_audit(
+        sess["actor"],
+        sess["role"],
+        "rates_override",
+        "rates",
+        meta={"g24": gold_24k_10g, "g22": gold_22k_10g, "silver": silver_1kg, "reason": clean_reason[:120]},
+        ip_address=_client_ip(request),
+    )
+    return RedirectResponse(url="/admin?msg=rates_updated", status_code=303)
+
+
+def _validate_product_fields(
+    category: str,
+    metal: str,
+    name_en: str,
+    name_kn: str,
+    weight_grams: float,
+    making_charge: float,
+    image_url: str,
+    desc_en: str,
+    desc_kn: str,
+    stock_status: str,
+    net_weight_grams: str,
+    huid_code: str,
+) -> dict:
+    clean_stock = stock_status.strip() if stock_status.strip() in db.ALLOWED_STOCK_STATUSES else "in_stock"
+    net_wt = None
+    if (net_weight_grams or "").strip():
+        try:
+            parsed_net = float(net_weight_grams.strip())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid net weight")
+        if parsed_net <= 0 or parsed_net > weight_grams:
+            raise HTTPException(status_code=400, detail="Net weight must be > 0 and <= gross weight")
+        net_wt = parsed_net
+    if weight_grams <= 0 or making_charge < 0 or not image_url.startswith("/static/images/"):
+        raise HTTPException(status_code=400, detail="Invalid ornament fields")
+    return {
+        "category": category.strip()[:40],
+        "metal": metal.strip()[:40],
+        "name_en": name_en.strip()[:120],
+        "name_kn": name_kn.strip()[:120],
+        "desc_en": desc_en.strip()[:400],
+        "desc_kn": desc_kn.strip()[:400],
+        "weight_grams": weight_grams,
+        "making_charge": making_charge,
+        "image_url": image_url.strip()[:200],
+        "stock_status": clean_stock,
+        "in_stock": 0 if clean_stock == "out_of_stock" else 1,
+        "net_weight_grams": net_wt,
+        "huid_code": (huid_code or "").strip().upper()[:20],
+    }
 
 
 @app.post("/admin/products")
@@ -753,22 +941,12 @@ def admin_add_product(
     kj_admin: Optional[str] = Cookie(default=None),
 ):
     _verify_same_origin(request)
-    if not _is_valid_admin_session(kj_admin):
-        raise HTTPException(status_code=401, detail="Unauthorized")
-    clean_stock = stock_status.strip() if stock_status.strip() in db.ALLOWED_STOCK_STATUSES else "in_stock"
-    in_stock_flag = 0 if clean_stock == "out_of_stock" else 1
-    net_wt = None
-    if net_weight_grams.strip():
-        try:
-            parsed_net = float(net_weight_grams.strip())
-            if parsed_net <= 0 or parsed_net > weight_grams:
-                raise HTTPException(status_code=400, detail="Net weight must be > 0 and <= gross weight")
-            net_wt = parsed_net
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid net weight")
-    if weight_grams <= 0 or making_charge < 0 or not image_url.startswith("/static/images/"):
-        raise HTTPException(status_code=400, detail="Invalid ornament fields")
-    slug = f"{category}-{re.sub(r'[^a-z0-9-]+', '', name_en.lower().replace(' ', '-'))}-{int(time.time())}"
+    sess = _require_admin(kj_admin, {"owner", "manager"})
+    fields = _validate_product_fields(
+        category, metal, name_en, name_kn, weight_grams, making_charge,
+        image_url, desc_en, desc_kn, stock_status, net_weight_grams, huid_code,
+    )
+    slug = f"{fields['category']}-{re.sub(r'[^a-z0-9-]+', '', fields['name_en'].lower().replace(' ', '-'))}-{int(time.time())}"
     now_ts = db.now_str()
     conn = db.get_conn()
     try:
@@ -782,19 +960,19 @@ def admin_add_product(
             """,
             (
                 slug,
-                category[:40],
-                metal[:40],
-                name_en.strip()[:120],
-                name_kn.strip()[:120],
-                desc_en.strip()[:400],
-                desc_kn.strip()[:400],
-                weight_grams,
-                making_charge,
-                image_url,
-                in_stock_flag,
-                clean_stock,
-                net_wt,
-                huid_code.strip().upper()[:20],
+                fields["category"],
+                fields["metal"],
+                fields["name_en"],
+                fields["name_kn"],
+                fields["desc_en"],
+                fields["desc_kn"],
+                fields["weight_grams"],
+                fields["making_charge"],
+                fields["image_url"],
+                fields["in_stock"],
+                fields["stock_status"],
+                fields["net_weight_grams"],
+                fields["huid_code"],
                 now_ts,
                 now_ts,
             ),
@@ -803,7 +981,121 @@ def admin_add_product(
     finally:
         conn.close()
     db.invalidate_cache()
-    return RedirectResponse(url="/admin", status_code=303)
+    db.log_audit(sess["actor"], sess["role"], "product_add", slug, meta={"stock": fields["stock_status"]}, ip_address=_client_ip(request))
+    return RedirectResponse(url="/admin?msg=product_added#catalog-manager", status_code=303)
+
+
+@app.post("/admin/products/{product_id}/edit")
+def admin_edit_product(
+    request: Request,
+    product_id: int,
+    category: str = Form(...),
+    metal: str = Form(...),
+    name_en: str = Form(...),
+    name_kn: str = Form(...),
+    weight_grams: float = Form(...),
+    making_charge: float = Form(...),
+    image_url: str = Form(...),
+    desc_en: str = Form(...),
+    desc_kn: str = Form(...),
+    stock_status: str = Form("in_stock"),
+    net_weight_grams: str = Form(""),
+    huid_code: str = Form(""),
+    kj_admin: Optional[str] = Cookie(default=None),
+):
+    _verify_same_origin(request)
+    sess = _require_admin(kj_admin, {"owner", "manager"})
+    fields = _validate_product_fields(
+        category, metal, name_en, name_kn, weight_grams, making_charge,
+        image_url, desc_en, desc_kn, stock_status, net_weight_grams, huid_code,
+    )
+    updated = db.update_product(
+        product_id,
+        category=fields["category"],
+        metal=fields["metal"],
+        name_en=fields["name_en"],
+        name_kn=fields["name_kn"],
+        desc_en=fields["desc_en"],
+        desc_kn=fields["desc_kn"],
+        weight_grams=fields["weight_grams"],
+        making_charge=fields["making_charge"],
+        image_url=fields["image_url"],
+        stock_status=fields["stock_status"],
+        net_weight_grams=fields["net_weight_grams"],
+        huid_code=fields["huid_code"],
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Ornament not found")
+    db.log_audit(
+        sess["actor"],
+        sess["role"],
+        "product_edit",
+        updated["slug"],
+        meta={"stock": fields["stock_status"], "wt": fields["weight_grams"]},
+        ip_address=_client_ip(request),
+    )
+    return RedirectResponse(url="/admin?msg=product_updated#catalog-manager", status_code=303)
+
+
+@app.post("/admin/products/{product_id}/archive")
+def admin_archive_product(
+    request: Request,
+    product_id: int,
+    archived: int = Form(1),
+    kj_admin: Optional[str] = Cookie(default=None),
+):
+    _verify_same_origin(request)
+    sess = _require_admin(kj_admin, {"owner", "manager"})
+    updated = db.set_product_archived(product_id, bool(archived))
+    if not updated:
+        raise HTTPException(status_code=404, detail="Ornament not found")
+    action = "product_archive" if archived else "product_restore"
+    db.log_audit(sess["actor"], sess["role"], action, updated["slug"], ip_address=_client_ip(request))
+    return RedirectResponse(url="/admin?msg=product_archived#catalog-manager", status_code=303)
+
+
+def _handle_lifecycle_status_update(
+    request: Request,
+    record_id: int,
+    status: str,
+    status_note: str,
+    internal_notes: Optional[str],
+    kj_admin: Optional[str],
+    background_tasks: BackgroundTasks,
+    *,
+    kind: str,
+):
+    _verify_same_origin(request)
+    sess = _require_admin(kj_admin, {"owner", "manager", "staff"})
+    if status not in ALLOWED_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid status")
+    updater = db.update_order_status_guarded if kind == "order" else db.update_repair_status_guarded
+    code_key = "order_code" if kind == "order" else "request_code"
+    ok, row, err = updater(
+        record_id,
+        status,
+        actor=sess["actor"],
+        note=status_note,
+        internal_notes=internal_notes,
+    )
+    if not ok:
+        raise HTTPException(status_code=404 if err == "Record not found" else 400, detail=err)
+    code = row[code_key]
+    db.log_audit(
+        sess["actor"],
+        sess["role"],
+        f"{kind}_status_update",
+        code,
+        meta={"status": status, "note": (status_note or "")[:80]},
+        ip_address=_client_ip(request),
+    )
+    if row.get("_status_changed") and whatsapp.is_cloud_api_configured():
+        msg = whatsapp.format_status_update_message(code, row["customer_name"], status, "en")
+        if background_tasks:
+            background_tasks.add_task(_dispatch_whatsapp, code, "buyer_status", row["phone"], msg)
+        else:
+            _dispatch_whatsapp(code, "buyer_status", row["phone"], msg)
+    return RedirectResponse(url="/admin?msg=status_updated", status_code=303)
 
 
 @app.post("/admin/orders/{order_id}/status")
@@ -812,25 +1104,13 @@ def admin_update_order_status(
     order_id: int,
     background_tasks: BackgroundTasks = None,
     status: str = Form(...),
+    status_note: str = Form(""),
+    internal_notes: Optional[str] = Form(None),
     kj_admin: Optional[str] = Cookie(default=None),
 ):
-    _verify_same_origin(request)
-    if not _is_valid_admin_session(kj_admin):
-        raise HTTPException(status_code=401, detail="Unauthorized")
-    if status not in ALLOWED_STATUSES:
-        raise HTTPException(status_code=400, detail="Invalid status")
-    conn = db.get_conn()
-    conn.execute("UPDATE orders SET status = ?, updated_at = ? WHERE id = ?", (status, db.now_str(), order_id))
-    row = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
-    conn.commit()
-    conn.close()
-    if row and whatsapp.is_cloud_api_configured():
-        msg = whatsapp.format_status_update_message(row["order_code"], row["customer_name"], status, "en")
-        if background_tasks:
-            background_tasks.add_task(_dispatch_whatsapp, row["order_code"], "buyer_status", row["phone"], msg)
-        else:
-            _dispatch_whatsapp(row["order_code"], "buyer_status", row["phone"], msg)
-    return RedirectResponse(url="/admin", status_code=303)
+    return _handle_lifecycle_status_update(
+        request, order_id, status, status_note, internal_notes, kj_admin, background_tasks, kind="order"
+    )
 
 
 @app.post("/admin/repairs/{req_id}/status")
@@ -839,25 +1119,72 @@ def admin_update_repair_status(
     req_id: int,
     background_tasks: BackgroundTasks = None,
     status: str = Form(...),
+    status_note: str = Form(""),
+    internal_notes: Optional[str] = Form(None),
+    kj_admin: Optional[str] = Cookie(default=None),
+):
+    return _handle_lifecycle_status_update(
+        request, req_id, status, status_note, internal_notes, kj_admin, background_tasks, kind="repair"
+    )
+
+
+@app.post("/admin/users/role")
+def admin_set_user_role(
+    request: Request,
+    identifier: str = Form(...),
+    role: str = Form(...),
     kj_admin: Optional[str] = Cookie(default=None),
 ):
     _verify_same_origin(request)
-    if not _is_valid_admin_session(kj_admin):
-        raise HTTPException(status_code=401, detail="Unauthorized")
-    if status not in ALLOWED_STATUSES:
-        raise HTTPException(status_code=400, detail="Invalid status")
-    conn = db.get_conn()
-    conn.execute("UPDATE custom_repairs SET status = ? WHERE id = ?", (status, req_id))
-    row = conn.execute("SELECT * FROM custom_repairs WHERE id = ?", (req_id,)).fetchone()
-    conn.commit()
-    conn.close()
-    if row and whatsapp.is_cloud_api_configured():
-        msg = whatsapp.format_status_update_message(row["request_code"], row["customer_name"], status, "en")
-        if background_tasks:
-            background_tasks.add_task(_dispatch_whatsapp, row["request_code"], "buyer_status", row["phone"], msg)
-        else:
-            _dispatch_whatsapp(row["request_code"], "buyer_status", row["phone"], msg)
-    return RedirectResponse(url="/admin", status_code=303)
+    sess = _require_admin(kj_admin, {"owner"})
+    ok, user, err = db.set_user_role_by_identifier(identifier, role)
+    if not ok:
+        raise HTTPException(status_code=400, detail=err)
+    db.log_audit(
+        sess["actor"],
+        sess["role"],
+        "user_role_update",
+        user["phone"],
+        meta={"role": user["role"]},
+        ip_address=_client_ip(request),
+    )
+    return RedirectResponse(url="/admin?msg=role_updated#staff-security-box", status_code=303)
+
+
+@app.post("/admin/security/totp")
+def admin_manage_totp(
+    request: Request,
+    action: str = Form(...),
+    totp_code: str = Form(""),
+    confirm_pin: str = Form(""),
+    kj_admin: Optional[str] = Cookie(default=None),
+):
+    _verify_same_origin(request)
+    sess = _require_admin(kj_admin, {"owner"})
+    ip = _client_ip(request)
+    if action == "start":
+        sec = db.generate_totp_secret()
+        db.set_setting("owner_totp_pending", sec)
+        db.log_audit(sess["actor"], sess["role"], "totp_setup_started", "owner_2fa", ip_address=ip)
+        return RedirectResponse(url="/admin?msg=totp_pending#staff-security-box", status_code=303)
+    if action == "confirm":
+        pending = db.get_setting("owner_totp_pending", "")
+        if not pending or not db.verify_totp(pending, totp_code):
+            raise HTTPException(status_code=400, detail="Invalid 6-digit Authenticator code")
+        db.set_setting("owner_totp_secret", pending)
+        db.set_setting("owner_totp_enabled", "1")
+        db.set_setting("owner_totp_pending", "")
+        db.log_audit(sess["actor"], sess["role"], "totp_enabled", "owner_2fa", ip_address=ip)
+        return RedirectResponse(url="/admin?msg=totp_enabled#staff-security-box", status_code=303)
+    if action == "disable":
+        if not hmac.compare_digest(confirm_pin.strip(), ADMIN_PIN):
+            raise HTTPException(status_code=403, detail="Current Owner PIN required to disable 2FA")
+        db.set_setting("owner_totp_enabled", "0")
+        db.set_setting("owner_totp_secret", "")
+        db.set_setting("owner_totp_pending", "")
+        db.log_audit(sess["actor"], sess["role"], "totp_disabled", "owner_2fa", ip_address=ip)
+        return RedirectResponse(url="/admin?msg=totp_disabled#staff-security-box", status_code=303)
+    raise HTTPException(status_code=400, detail="Invalid 2FA action")
 
 
 @app.get("/manifest.webmanifest")
@@ -970,8 +1297,7 @@ def admin_save_wa_settings(
     kj_admin: Optional[str] = Cookie(default=None),
 ):
     _verify_same_origin(request)
-    if not _is_valid_admin_session(kj_admin):
-        raise HTTPException(status_code=401, detail="Unauthorized")
+    _require_admin(kj_admin, {"owner"})
     if whatsapp_token.strip():
         db.set_setting("whatsapp_token", whatsapp_token.strip()[:400])
     db.set_setting("whatsapp_phone_id", whatsapp_phone_id.strip()[:40])
@@ -988,8 +1314,7 @@ def admin_simulate_wa_chat(
     kj_admin: Optional[str] = Cookie(default=None),
 ):
     _verify_same_origin(request)
-    if not _is_valid_admin_session(kj_admin):
-        raise HTTPException(status_code=401, detail="Unauthorized")
+    _require_admin(kj_admin, {"owner", "manager", "staff"})
     reply, seller_notice = whatsapp.handle_incoming_whatsapp_message(phone, "Buyer", message)
     return {"reply": reply, "seller_notice": seller_notice}
 
@@ -1001,8 +1326,7 @@ def admin_test_wa_cloud(
     kj_admin: Optional[str] = Cookie(default=None),
 ):
     _verify_same_origin(request)
-    if not _is_valid_admin_session(kj_admin):
-        raise HTTPException(status_code=401, detail="Unauthorized")
+    _require_admin(kj_admin, {"owner"})
     ok, detail = whatsapp.send_cloud_whatsapp(
         to_phone,
         "Namaste Umesh Pattar 🙏 Kalikadevi Jewelers WhatsApp Cloud API test successful!",
@@ -1835,8 +2159,7 @@ def admin_save_email_settings(
     email_api_key: str = Form(default=""),
 ):
     _verify_same_origin(request)
-    if not _is_valid_admin_session(kj_admin):
-        return RedirectResponse(url="/admin", status_code=303)
+    _require_admin(kj_admin, {"owner"})
     provider = email_provider.strip().lower()
     if provider not in ("google_script", "brevo", "resend", "gmail_smtp"):
         provider = "google_script"
@@ -1855,8 +2178,7 @@ def admin_email_test(
     kj_admin: Optional[str] = Cookie(default=None),
 ):
     _verify_same_origin(request)
-    if not _is_valid_admin_session(kj_admin):
-        raise HTTPException(status_code=403, detail="Unauthorized")
+    _require_admin(kj_admin, {"owner"})
     to_email = db.normalize_email((payload or {}).get("to_email"))
     if not to_email:
         return JSONResponse({"ok": False, "detail": "Invalid recipient email."})

@@ -15,24 +15,62 @@
 <section class="standard" style="padding-top: 2em;">
     <div class="container">
         {% if not authed %}
-        <div class="panel-box" style="max-width: 24em; margin: 2em auto;">
-            <h2>{{ 'Owner Login' if lang == 'en' else 'ಮಾಲೀಕರ ಲಾಗಿನ್' }}</h2>
+        <div class="panel-box" style="max-width: 26em; margin: 2em auto;">
+            <h2>{{ 'Owner / Staff Login' if lang == 'en' else 'ಮಾಲೀಕ / ಸಿಬ್ಬಂದಿ ಲಾಗಿನ್' }}</h2>
             {% if error %}<div class="alert-box">{{ error }}</div>{% endif %}
             <form method="post" action="/admin/login" class="form-grid" style="margin-top: 1em;">
                 <div class="field-group">
-                    <label for="pin">{{ 'Owner PIN / Password' if lang == 'en' else 'ಮಾಲೀಕರ ಪಿನ್ / ಪಾಸ್‌ವರ್ಡ್' }}</label>
+                    <label for="pin">{{ 'Owner PIN' if lang == 'en' else 'ಮಾಲೀಕರ ಪಿನ್' }}</label>
                     <input id="pin" name="pin" type="password" required placeholder="{{ 'Enter Owner PIN / Password' if lang == 'en' else 'ಮಾಲೀಕರ ಪಿನ್ / ಪಾಸ್‌ವರ್ಡ್ ನಮೂದಿಸಿ' }}">
                 </div>
-                <button type="submit" class="button-solid">{{ 'Login' if lang == 'en' else 'ಲಾಗಿನ್' }}</button>
+                {% if owner_totp_enabled %}
+                <div class="field-group">
+                    <label for="pin-totp">Authenticator 2FA Code (6 digits)</label>
+                    <input id="pin-totp" name="totp_code" type="text" inputmode="numeric" pattern="\d{6}" maxlength="6" required placeholder="123456">
+                </div>
+                {% endif %}
+                <button type="submit" class="button-solid">{{ 'Login as Owner' if lang == 'en' else 'ಮಾಲೀಕರಾಗಿ ಲಾಗಿನ್' }}</button>
             </form>
+            <details style="margin-top:1.2em; padding-top:0.9em; border-top:1px dashed rgba(250,32,68,0.35);">
+                <summary style="cursor:pointer; font-size:0.8em; font-weight:bold;">Staff / Manager Account Login</summary>
+                <form method="post" action="/admin/login" class="form-grid" style="margin-top: 0.8em;">
+                    <div class="field-group">
+                        <label>Registered Mobile or Email</label>
+                        <input name="identifier" type="text" required placeholder="10-digit mobile or email">
+                    </div>
+                    <div class="field-group">
+                        <label>Account Password</label>
+                        <input name="password" type="password" required placeholder="Password">
+                    </div>
+                    <div class="field-group">
+                        <label>Authenticator Code (if enabled)</label>
+                        <input name="totp_code" type="text" inputmode="numeric" maxlength="6" placeholder="Optional 6-digit code">
+                    </div>
+                    <button type="submit" class="button-outline-red">Staff Login</button>
+                </form>
+            </details>
         </div>
         {% else %}
-        <div style="display:flex; justify-content:flex-end; align-items:center; flex-wrap:wrap; gap:0.7em; margin-bottom: 1em;">
-            <form method="post" action="/admin/backup.json" style="margin:0;">
-                <button type="submit" class="button-outline-red">{{ 'Download JSON Backup' if lang == 'en' else 'JSON ಬ್ಯಾಕಪ್ ಡೌನ್‌ಲೋಡ್' }}</button>
-            </form>
-            <a href="/admin/logout" class="button-transparent" style="color: #fa2044; border-color: #fa2044;">Logout</a>
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.7em; margin-bottom: 1em;">
+            <div style="font-size:0.8em;">
+                Signed in as <strong>{{ admin_session.actor }}</strong>
+                <span class="role-pill">{{ admin_session.role | upper }}</span>
+            </div>
+            <div style="display:flex; align-items:center; flex-wrap:wrap; gap:0.7em;">
+                {% if admin_session.role == 'owner' %}
+                <form method="post" action="/admin/backup.json" style="margin:0;">
+                    <button type="submit" class="button-outline-red">{{ 'Download JSON Backup' if lang == 'en' else 'JSON ಬ್ಯಾಕಪ್ ಡೌನ್‌ಲೋಡ್' }}</button>
+                </form>
+                {% endif %}
+                <a href="/admin/logout" class="button-transparent" style="color: #fa2044; border-color: #fa2044;">Logout</a>
+            </div>
         </div>
+        {% if flash_msg %}
+        <div class="alert-box" style="border-color:#1c7c44; margin-bottom:1em;">{{ flash_msg }}</div>
+        {% endif %}
+        {% if error %}
+        <div class="alert-box" style="margin-bottom:1em;">{{ error }}</div>
+        {% endif %}
 
         <!-- WHATSAPP AUTOMATION STATUS & CONFIG -->
         <div class="panel-box" style="margin-top: 0;">
@@ -112,7 +150,9 @@
         <!-- 1. LIVE RATES CONTROL -->
         <div class="panel-box">
             <h2>{{ 'Update Gold & Silver Rates' if lang == 'en' else 'ಚಿನ್ನ ಮತ್ತು ಬೆಳ್ಳಿ ದರ ನವೀಕರಿಸಿ' }}</h2>
-            <form method="post" action="/admin/rates" class="form-grid form-grid-2" style="margin-top: 1em;">
+            {% if admin_session.role == 'owner' %}
+            <form method="post" action="/admin/rates" class="form-grid form-grid-2" style="margin-top: 1em;"
+                  onsubmit="return confirm('Save manual gold/silver rates? This logs an audit entry to Rate History.');">
                 <div class="field-group">
                     <label>24K Gold (per 10g ₹)</label>
                     <input name="gold_24k_10g" type="number" step="1" value="{{ rates.gold_24k_10g }}" required>
@@ -129,15 +169,44 @@
                     <label>Silver (per 1kg ₹)</label>
                     <input name="silver_1kg" type="number" step="1" value="{{ rates.silver_1kg }}" required>
                 </div>
-                <div class="field-group" style="grid-column: 1 / -1;">
+                <div class="field-group">
                     <label>Rate Label / Source</label>
                     <input name="source" type="text" value="Kokatnur Shop Rate (Umesh Pattar)" required>
+                </div>
+                <div class="field-group">
+                    <label>Reason for Manual Override (required)</label>
+                    <input name="override_reason" type="text" minlength="3" maxlength="200" required placeholder="e.g. Morning market update / shop discount">
                 </div>
                 <div style="grid-column: 1 / -1; display: flex; gap: 1em; flex-wrap: wrap;">
                     <button type="submit" class="button-solid">Save Shop Rates</button>
                     <button type="button" class="button-solid" onclick="fetch('/api/rates/refresh',{method:'POST'}).then(()=>location.reload())">Fetch Live Market Rate</button>
                 </div>
             </form>
+            {% else %}
+            <p style="font-size:0.8em; opacity:0.85;">Only the Owner role may manually override bullion rates. Current 22K: ₹{{ rates.gold_22k_10g | inr }}/10g.</p>
+            {% endif %}
+            <details style="margin-top:1em; padding-top:0.8em; border-top:1px dashed rgba(250,32,68,0.35);">
+                <summary style="cursor:pointer; font-size:0.8em; font-weight:bold;">Recent Rate History ({{ rate_history|length }})</summary>
+                <div class="table-scroll" style="margin-top:0.6em;">
+                    <table class="admin-table">
+                        <thead>
+                            <tr><th>Time</th><th>Actor</th><th>24K (Old &rarr; New)</th><th>22K (Old &rarr; New)</th><th>Silver</th><th>Reason / Source</th></tr>
+                        </thead>
+                        <tbody>
+                            {% for rh in rate_history %}
+                            <tr>
+                                <td><small>{{ rh.created_at }}</small></td>
+                                <td><small>{{ rh.actor }}</small></td>
+                                <td>{{ "{:,.0f}".format(rh.old_24k) }} &rarr; <strong>{{ "{:,.0f}".format(rh.new_24k) }}</strong></td>
+                                <td>{{ "{:,.0f}".format(rh.old_22k) }} &rarr; <strong>{{ "{:,.0f}".format(rh.new_22k) }}</strong></td>
+                                <td>{{ "{:,.0f}".format(rh.old_silver) }} &rarr; <strong>{{ "{:,.0f}".format(rh.new_silver) }}</strong></td>
+                                <td><small>{{ rh.reason or rh.source }}</small></td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </details>
         </div>
 
         <!-- 2. ADD NEW ORNAMENT -->
@@ -226,16 +295,179 @@
             </form>
         </div>
 
+        <!-- 2B. CATALOGUE INVENTORY MANAGER (EDIT & ARCHIVE) -->
+        <div class="panel-box" id="catalog-manager">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.6em;">
+                <h2>Catalogue Manager ({{ products|length }})</h2>
+                {% if show_archived == '1' %}
+                <a class="button-outline-red" href="/admin?order_q={{ order_q }}&order_status={{ order_status }}&repair_q={{ repair_q }}&repair_status={{ repair_status }}&show_archived=0#catalog-manager">Hide Archived</a>
+                {% else %}
+                <a class="button-outline-red" href="/admin?order_q={{ order_q }}&order_status={{ order_status }}&repair_q={{ repair_q }}&repair_status={{ repair_status }}&show_archived=1#catalog-manager">Show Archived Items</a>
+                {% endif %}
+            </div>
+            <div class="table-scroll" style="margin-top:0.8em;">
+                <table class="admin-table">
+                    <thead>
+                        <tr><th>Ornament</th><th>Metal / Wt</th><th>Making &amp; Est.</th><th>Availability</th><th>Actions</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for p in products %}
+                        <tr>
+                            <td>
+                                <div style="display:flex; align-items:center; gap:0.6em;">
+                                    <img src="{{ p.image_url }}" alt="" style="width:44px; height:44px; object-fit:cover; border-radius:4px;">
+                                    <div>
+                                        <strong>{{ p.name_en }}</strong>
+                                        {% if p.is_archived %}<span class="role-pill" style="background:#555;">ARCHIVED</span>{% endif %}
+                                        <br><small>{{ p.name_kn }}</small>
+                                        {% if p.huid_code %}<br><small>HUID: {{ p.huid_code }}</small>{% endif %}
+                                    </div>
+                                </div>
+                            </td>
+                            <td>
+                                {{ p.metal }}<br>
+                                <small>Gross: {{ p.weight_grams }} g{% if p.net_weight_grams %} · Net: {{ p.net_weight_grams }} g{% endif %}</small>
+                            </td>
+                            <td>
+                                Making: ₹{{ p.making_charge | inr }}<br>
+                                <strong>Est: ₹{{ p.estimated_total | inr }}</strong>
+                            </td>
+                            <td>
+                                <span class="status-badge">{{ p.stock_status }}</span>
+                            </td>
+                            <td>
+                                {% if admin_session.role in ['owner', 'manager'] %}
+                                <form method="post" action="/admin/products/{{ p.id }}/archive" style="display:inline-block; margin-bottom:0.4em;">
+                                    <input type="hidden" name="archived" value="{{ 0 if p.is_archived else 1 }}">
+                                    <button type="submit" class="button-outline-red" style="padding:0.25em 0.6em; font-size:0.72em;">
+                                        {{ 'Restore' if p.is_archived else 'Archive' }}
+                                    </button>
+                                </form>
+                                <details class="admin-edit-drawer">
+                                    <summary style="cursor:pointer; font-size:0.76em; color:#fa2044; font-weight:bold;">Edit Details</summary>
+                                    <form method="post" action="/admin/products/{{ p.id }}/edit" class="form-grid form-grid-2" style="margin-top:0.6em; min-width:280px;">
+                                        <div class="field-group">
+                                            <label>Category</label>
+                                            <select name="category">
+                                                {% for c in categories if c.id != 'all' %}
+                                                <option value="{{ c.id }}" {{ 'selected' if p.category == c.id else '' }}>{{ c.en }}</option>
+                                                {% endfor %}
+                                            </select>
+                                        </div>
+                                        <div class="field-group">
+                                            <label>Metal</label>
+                                            <select name="metal">
+                                                {% for m in ['22K Gold', '24K Gold', '18K Gold', '925 Silver'] %}
+                                                <option value="{{ m }}" {{ 'selected' if p.metal == m else '' }}>{{ m }}</option>
+                                                {% endfor %}
+                                            </select>
+                                        </div>
+                                        <div class="field-group">
+                                            <label>Name (EN)</label>
+                                            <input name="name_en" type="text" value="{{ p.name_en }}" required>
+                                        </div>
+                                        <div class="field-group">
+                                            <label>Name (KN)</label>
+                                            <input name="name_kn" type="text" value="{{ p.name_kn }}" required>
+                                        </div>
+                                        <div class="field-group">
+                                            <label>Gross Wt (g)</label>
+                                            <input name="weight_grams" type="number" step="0.1" value="{{ p.weight_grams }}" required>
+                                        </div>
+                                        <div class="field-group">
+                                            <label>Net Wt (g)</label>
+                                            <input name="net_weight_grams" type="number" step="0.1" value="{{ p.net_weight_grams if p.net_weight_grams is not none else '' }}">
+                                        </div>
+                                        <div class="field-group">
+                                            <label>Making (₹)</label>
+                                            <input name="making_charge" type="number" step="1" value="{{ p.making_charge }}" required>
+                                        </div>
+                                        <div class="field-group">
+                                            <label>Stock</label>
+                                            <select name="stock_status">
+                                                <option value="in_stock" {{ 'selected' if p.stock_status == 'in_stock' else '' }}>In Stock</option>
+                                                <option value="made_to_order" {{ 'selected' if p.stock_status == 'made_to_order' else '' }}>Made to Order</option>
+                                                <option value="sample_design" {{ 'selected' if p.stock_status == 'sample_design' else '' }}>Sample Design</option>
+                                                <option value="out_of_stock" {{ 'selected' if p.stock_status == 'out_of_stock' else '' }}>Out of Stock</option>
+                                            </select>
+                                        </div>
+                                        <div class="field-group">
+                                            <label>Image Path</label>
+                                            <select name="image_url">
+                                                {% for img_url, img_lbl in [
+                                                    ('/static/images/ornament-mangalsutra.jpg', 'Mangalsutra'),
+                                                    ('/static/images/ornament-necklace.jpg', 'Bridal Necklace / Haar'),
+                                                    ('/static/images/ornament-kasinasara.jpg', 'Kasina Sara'),
+                                                    ('/static/images/ornament-bangles.jpg', 'Bangles / Kadas'),
+                                                    ('/static/images/ornament-earrings.jpg', 'Earrings / Jhumkas'),
+                                                    ('/static/images/ornament-rings.jpg', 'Gold Rings'),
+                                                    ('/static/images/ornament-chains.jpg', 'Gold Chains'),
+                                                    ('/static/images/ornament-nosepin.jpg', 'Gold Nose Pin'),
+                                                    ('/static/images/ornament-kids.jpg', 'Kids Gold Kada'),
+                                                    ('/static/images/ornament-coin.jpg', '24K Gold Coin'),
+                                                    ('/static/images/ornament-payal.jpg', 'Silver Payal'),
+                                                    ('/static/images/ornament-pooja.jpg', 'Silver Pooja'),
+                                                    ('/static/images/ornament-silver.jpg', 'Silver Combined')
+                                                ] %}
+                                                <option value="{{ img_url }}" {{ 'selected' if p.image_url == img_url else '' }}>{{ img_lbl }}</option>
+                                                {% endfor %}
+                                            </select>
+                                        </div>
+                                        <div class="field-group">
+                                            <label>HUID</label>
+                                            <input name="huid_code" type="text" maxlength="20" value="{{ p.huid_code or '' }}">
+                                        </div>
+                                        <div class="field-group" style="grid-column:1/-1;">
+                                            <label>Desc (EN)</label>
+                                            <input name="desc_en" type="text" value="{{ p.desc_en }}" required>
+                                        </div>
+                                        <div class="field-group" style="grid-column:1/-1;">
+                                            <label>Desc (KN)</label>
+                                            <input name="desc_kn" type="text" value="{{ p.desc_kn }}" required>
+                                        </div>
+                                        <div style="grid-column:1/-1;">
+                                            <button type="submit" class="button-solid" style="padding:0.35em 0.9em; font-size:0.75em;">Save Changes</button>
+                                        </div>
+                                    </form>
+                                </details>
+                                {% else %}
+                                <small>View Only</small>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
         <!-- 3. ONLINE ORDERS -->
-        <div class="panel-box">
+        <div class="panel-box" id="orders-box">
             <h2>Online Orders ({{ orders|length }})</h2>
+            <form method="get" action="/admin#orders-box" class="admin-filter-row">
+                <input type="text" name="order_q" value="{{ order_q }}" placeholder="Search Order ID, customer name, or phone">
+                <select name="order_status">
+                    <option value="all">All Statuses</option>
+                    {% for st in ['pending','confirmed','crafting','ready','completed','cancelled'] %}
+                    <option value="{{ st }}" {{ 'selected' if order_status == st else '' }}>{{ st }}</option>
+                    {% endfor %}
+                </select>
+                <input type="hidden" name="repair_q" value="{{ repair_q }}">
+                <input type="hidden" name="repair_status" value="{{ repair_status }}">
+                <input type="hidden" name="show_archived" value="{{ show_archived }}">
+                <button type="submit" class="button-solid" style="padding:0.4em 0.9em;">Filter Orders</button>
+                {% if order_q or (order_status and order_status != 'all') %}
+                <a class="button-outline-red" href="/admin#orders-box" style="padding:0.4em 0.8em;">Clear</a>
+                {% endif %}
+            </form>
             <div class="table-scroll">
                 <table class="admin-table">
                     <thead>
-                        <tr><th>Order ID</th><th>Customer</th><th>Payment / Delivery</th><th>Items & Est. Total</th><th>Status</th></tr>
+                        <tr><th>Order ID</th><th>Customer</th><th>Payment / Delivery</th><th>Items & Est. Total</th><th>Status &amp; Internal Note</th></tr>
                     </thead>
                     <tbody>
                         {% for o in orders %}
+                        {% set allowed_next = allowed_transitions.get(o.status, []) %}
                         <tr>
                             <td><strong>{{ o.order_code }}</strong><br><small>{{ o.created_at }}</small></td>
                             <td>{{ o.customer_name }}<br>{{ o.phone }}<br><small>{{ o.village_address }}</small></td>
@@ -245,14 +477,18 @@
                                 <div>{{ it.name_en }} × {{ it.quantity }} (₹{{ "{:,.0f}".format(it.line_total) }})</div>
                                 {% endfor %}
                                 <strong>Total: ₹{{ "{:,.0f}".format(o.estimated_total) }}</strong>
+                                {% if o.notes %}<br><small>Buyer note: {{ o.notes }}</small>{% endif %}
                             </td>
                             <td>
-                                <form method="post" action="/admin/orders/{{ o.id }}/status">
-                                    <select name="status" onchange="this.form.submit()">
+                                <form method="post" action="/admin/orders/{{ o.id }}/status" class="admin-status-form">
+                                    <select name="status">
                                         {% for st in ['pending','confirmed','crafting','ready','completed','cancelled'] %}
-                                        <option value="{{ st }}" {{ 'selected' if o.status == st else '' }}>{{ st }}</option>
+                                        <option value="{{ st }}" {{ 'selected' if o.status == st else '' }} {{ 'disabled' if (st != o.status and st not in allowed_next) else '' }}>{{ st }}</option>
                                         {% endfor %}
                                     </select>
+                                    <input type="text" name="status_note" placeholder="Status update reason (optional)">
+                                    <input type="text" name="internal_notes" value="{{ o.internal_notes or '' }}" placeholder="Private shop note (hidden from buyer)">
+                                    <button type="submit" class="button-solid" style="padding:0.3em 0.7em; font-size:0.72em;">Save</button>
                                 </form>
                                 <a class="status-badge" style="margin-top:0.5em; text-decoration:none;" href="{{ o.wa_buyer_url }}" target="_blank" rel="noopener">WhatsApp Buyer</a>
                             </td>
@@ -264,27 +500,47 @@
         </div>
 
         <!-- 4. CUSTOM & REPAIR REQUESTS -->
-        <div class="panel-box">
+        <div class="panel-box" id="repairs-box">
             <h2>Custom Design & Repair Requests ({{ repairs|length }})</h2>
+            <form method="get" action="/admin#repairs-box" class="admin-filter-row">
+                <input type="text" name="repair_q" value="{{ repair_q }}" placeholder="Search Req ID, customer name, or phone">
+                <select name="repair_status">
+                    <option value="all">All Statuses</option>
+                    {% for st in ['pending','confirmed','crafting','ready','completed','cancelled'] %}
+                    <option value="{{ st }}" {{ 'selected' if repair_status == st else '' }}>{{ st }}</option>
+                    {% endfor %}
+                </select>
+                <input type="hidden" name="order_q" value="{{ order_q }}">
+                <input type="hidden" name="order_status" value="{{ order_status }}">
+                <input type="hidden" name="show_archived" value="{{ show_archived }}">
+                <button type="submit" class="button-solid" style="padding:0.4em 0.9em;">Filter Repairs</button>
+                {% if repair_q or (repair_status and repair_status != 'all') %}
+                <a class="button-outline-red" href="/admin#repairs-box" style="padding:0.4em 0.8em;">Clear</a>
+                {% endif %}
+            </form>
             <div class="table-scroll">
                 <table class="admin-table">
                     <thead>
-                        <tr><th>Req ID</th><th>Type</th><th>Customer</th><th>Ornament Details</th><th>Status</th></tr>
+                        <tr><th>Req ID</th><th>Type</th><th>Customer</th><th>Ornament Details</th><th>Status &amp; Internal Note</th></tr>
                     </thead>
                     <tbody>
                         {% for r in repairs %}
+                        {% set allowed_next_r = allowed_transitions.get(r.status, []) %}
                         <tr>
                             <td><strong>{{ r.request_code }}</strong><br><small>{{ r.created_at }}</small></td>
                             <td>{{ r.request_type }}<br><small>{{ r.payment_mode }}</small></td>
                             <td>{{ r.customer_name }}<br>{{ r.phone }}<br><small>{{ r.village_address }}</small></td>
                             <td>{{ r.ornament_type }} ({{ r.metal }}, {{ r.approx_weight }})<br><small>{{ r.description }}</small></td>
                             <td>
-                                <form method="post" action="/admin/repairs/{{ r.id }}/status">
-                                    <select name="status" onchange="this.form.submit()">
+                                <form method="post" action="/admin/repairs/{{ r.id }}/status" class="admin-status-form">
+                                    <select name="status">
                                         {% for st in ['pending','confirmed','crafting','ready','completed','cancelled'] %}
-                                        <option value="{{ st }}" {{ 'selected' if r.status == st else '' }}>{{ st }}</option>
+                                        <option value="{{ st }}" {{ 'selected' if r.status == st else '' }} {{ 'disabled' if (st != r.status and st not in allowed_next_r) else '' }}>{{ st }}</option>
                                         {% endfor %}
                                     </select>
+                                    <input type="text" name="status_note" placeholder="Status update reason (optional)">
+                                    <input type="text" name="internal_notes" value="{{ r.internal_notes or '' }}" placeholder="Private shop note (hidden from buyer)">
+                                    <button type="submit" class="button-solid" style="padding:0.3em 0.7em; font-size:0.72em;">Save</button>
                                 </form>
                                 <a class="status-badge" style="margin-top:0.5em; text-decoration:none;" href="{{ r.wa_buyer_url }}" target="_blank" rel="noopener">WhatsApp Buyer</a>
                             </td>
@@ -384,13 +640,74 @@
         })();
         </script>
 
-        <!-- 6. REGISTERED BUYERS & EMAIL LOGS -->
+        <!-- 6. STAFF ROLES, 2FA & REGISTERED ACCOUNTS -->
+        {% if admin_session.role == 'owner' %}
+        <div class="panel-box" id="staff-security-box">
+            <h2>Staff Permissions &amp; Owner 2FA (Authenticator App)</h2>
+            <div class="form-grid form-grid-2" style="margin-top:0.8em;">
+                <div>
+                    <h3 style="margin-bottom:0.4em;">Assign Staff / Manager Role</h3>
+                    <form method="post" action="/admin/users/role" class="form-grid" style="gap:0.6em;">
+                        <div class="field-group">
+                            <label>Registered Mobile or Email</label>
+                            <input name="identifier" type="text" required placeholder="10-digit mobile or email">
+                        </div>
+                        <div class="field-group">
+                            <label>Access Role</label>
+                            <select name="role">
+                                <option value="buyer">Buyer (Storefront Only)</option>
+                                <option value="staff">Staff (Order &amp; Repair Updates)</option>
+                                <option value="manager">Manager (+ Add/Edit/Archive Ornaments)</option>
+                                <option value="owner">Owner (Full Admin &amp; Rates Control)</option>
+                            </select>
+                        </div>
+                        <button type="submit" class="button-solid">Update Account Role</button>
+                    </form>
+                </div>
+                <div>
+                    <h3 style="margin-bottom:0.4em;">Owner PIN Two-Factor Authentication (TOTP)</h3>
+                    {% if owner_totp_enabled %}
+                    <p style="font-size:0.8em;"><span class="status-badge" style="background:#1c7c44;">2FA Active on Owner PIN</span></p>
+                    <form method="post" action="/admin/security/totp" class="form-grid" style="gap:0.6em; margin-top:0.6em;">
+                        <input type="hidden" name="action" value="disable">
+                        <div class="field-group">
+                            <label>Enter Current Owner PIN to Disable 2FA</label>
+                            <input name="confirm_pin" type="password" required placeholder="Owner PIN">
+                        </div>
+                        <button type="submit" class="button-outline-red">Disable 2FA</button>
+                    </form>
+                    {% elif pending_totp_secret %}
+                    <div class="alert-box" style="font-size:0.78em;">
+                        <strong>Add this Key in Google / Microsoft Authenticator:</strong><br>
+                        Secret Key: <code style="user-select:all;">{{ pending_totp_secret }}</code><br>
+                        <small style="word-break:break-all; opacity:0.85;">URI: {{ pending_totp_uri }}</small>
+                    </div>
+                    <form method="post" action="/admin/security/totp" class="form-grid" style="gap:0.6em; margin-top:0.6em;">
+                        <input type="hidden" name="action" value="confirm">
+                        <div class="field-group">
+                            <label>Enter 6-Digit Code From Authenticator App</label>
+                            <input name="totp_code" type="text" inputmode="numeric" pattern="\d{6}" maxlength="6" required placeholder="123456">
+                        </div>
+                        <button type="submit" class="button-solid">Verify &amp; Activate 2FA</button>
+                    </form>
+                    {% else %}
+                    <p style="font-size:0.78em; opacity:0.85;">Optional extra security: require a 6-digit code from Google Authenticator alongside your Owner PIN.</p>
+                    <form method="post" action="/admin/security/totp" style="margin-top:0.6em;">
+                        <input type="hidden" name="action" value="start">
+                        <button type="submit" class="button-solid">Generate 2FA Secret Key</button>
+                    </form>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+        {% endif %}
+
         <div class="panel-box">
-            <h2>Registered Buyer Accounts ({{ registered_users|length }})</h2>
+            <h2>Registered Buyer &amp; Staff Accounts ({{ registered_users|length }})</h2>
             <div class="table-scroll">
                 <table class="admin-table">
                     <thead>
-                        <tr><th>Name</th><th>Phone</th><th>Email</th><th>Village</th><th>Joined</th></tr>
+                        <tr><th>Name</th><th>Phone</th><th>Email</th><th>Role</th><th>Village</th><th>Joined</th></tr>
                     </thead>
                     <tbody>
                         {% for u in registered_users %}
@@ -398,6 +715,7 @@
                             <td><strong>{{ u.full_name }}</strong></td>
                             <td>{{ u.phone }}</td>
                             <td>{{ u.email or '—' }}{% if u.email and u.email_verified %} <small>(Verified)</small>{% endif %}</td>
+                            <td><span class="role-pill">{{ u.role or 'buyer' }}</span></td>
                             <td>{{ u.village_address or '—' }}</td>
                             <td><small>{{ u.created_at }}</small></td>
                         </tr>
@@ -405,6 +723,52 @@
                     </tbody>
                 </table>
             </div>
+        </div>
+
+        <div class="panel-box" id="audit-logs-box">
+            <h2>Status &amp; Security Audit Trail</h2>
+            <details open style="margin-top:0.6em;">
+                <summary style="cursor:pointer; font-size:0.8em; font-weight:bold;">Order / Repair Status History ({{ status_history|length }})</summary>
+                <div class="table-scroll" style="margin-top:0.5em;">
+                    <table class="admin-table">
+                        <thead>
+                            <tr><th>Time</th><th>Code</th><th>Change</th><th>Actor</th><th>Note</th></tr>
+                        </thead>
+                        <tbody>
+                            {% for sh in status_history %}
+                            <tr>
+                                <td><small>{{ sh.created_at }}</small></td>
+                                <td><strong>{{ sh.record_code }}</strong></td>
+                                <td>{{ sh.from_status }} &rarr; <strong>{{ sh.to_status }}</strong></td>
+                                <td><small>{{ sh.actor }}</small></td>
+                                <td><small>{{ sh.note }}</small></td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </details>
+            <details style="margin-top:0.9em;">
+                <summary style="cursor:pointer; font-size:0.8em; font-weight:bold;">Security Audit Logs ({{ audit_logs|length }})</summary>
+                <div class="table-scroll" style="margin-top:0.5em;">
+                    <table class="admin-table">
+                        <thead>
+                            <tr><th>Time</th><th>Actor (Role)</th><th>Action</th><th>Target</th><th>IP</th></tr>
+                        </thead>
+                        <tbody>
+                            {% for al in audit_logs %}
+                            <tr>
+                                <td><small>{{ al.created_at }}</small></td>
+                                <td>{{ al.actor }} <small>({{ al.role }})</small></td>
+                                <td><strong>{{ al.action }}</strong></td>
+                                <td><small>{{ al.target }}</small></td>
+                                <td><small>{{ al.ip_address }}</small></td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </details>
         </div>
 
         <div class="panel-box">

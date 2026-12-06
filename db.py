@@ -1,9 +1,11 @@
+import base64
 import json
 import os
 import queue
 import re
 import sqlite3
 import ssl
+import struct
 import threading
 import time
 import urllib.parse
@@ -255,6 +257,112 @@ _INDEX_STATEMENTS = [
 ]
 
 ALLOWED_STOCK_STATUSES = {"in_stock", "made_to_order", "out_of_stock", "sample_design"}
+ALLOWED_USER_ROLES = {"buyer", "staff", "manager", "owner"}
+ADMIN_ROLES = {"staff", "manager", "owner"}
+ALLOWED_ORDER_STATUSES = ("pending", "confirmed", "crafting", "ready", "completed", "cancelled")
+ALLOWED_TRANSITIONS = {
+    "pending": {"confirmed", "crafting", "ready", "completed", "cancelled"},
+    "confirmed": {"crafting", "ready", "completed", "cancelled"},
+    "crafting": {"ready", "completed", "cancelled"},
+    "ready": {"completed", "cancelled"},
+    "completed": set(),
+    "cancelled": set(),
+}
+
+
+def _ensure_sprint2_schema(conn, cur) -> None:
+    """Create Sprint 2 history/audit tables and role/internal-note columns once."""
+    cur.execute("SELECT value FROM settings WHERE key = 'schema_sprint2_v1'")
+    row = cur.fetchone()
+    if row and row[0] == "1":
+        return
+
+    id_col = "SERIAL PRIMARY KEY" if IS_POSTGRES else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    statements = [
+        f"""
+        CREATE TABLE IF NOT EXISTS rate_history (
+            id {id_col},
+            old_24k REAL NOT NULL,
+            old_22k REAL NOT NULL,
+            old_18k REAL NOT NULL,
+            old_silver REAL NOT NULL,
+            new_24k REAL NOT NULL,
+            new_22k REAL NOT NULL,
+            new_18k REAL NOT NULL,
+            new_silver REAL NOT NULL,
+            source TEXT NOT NULL DEFAULT '',
+            is_manual_override INTEGER NOT NULL DEFAULT 0,
+            actor TEXT NOT NULL DEFAULT 'system',
+            reason TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS order_status_history (
+            id {id_col},
+            record_type TEXT NOT NULL,
+            record_id INTEGER NOT NULL,
+            record_code TEXT NOT NULL,
+            from_status TEXT NOT NULL DEFAULT '',
+            to_status TEXT NOT NULL,
+            actor TEXT NOT NULL DEFAULT 'owner',
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS audit_logs (
+            id {id_col},
+            actor TEXT NOT NULL DEFAULT 'owner',
+            role TEXT NOT NULL DEFAULT 'owner',
+            action TEXT NOT NULL,
+            target TEXT NOT NULL DEFAULT '',
+            meta_json TEXT NOT NULL DEFAULT '{{}}',
+            ip_address TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_rate_history_created_at ON rate_history (created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_status_history_record ON order_status_history (record_type, record_id)",
+        "CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs (created_at)",
+    ]
+    for stmt in statements:
+        cur.execute(stmt)
+
+    col_migrations = [
+        ("orders", [("internal_notes", "TEXT NOT NULL DEFAULT ''")]),
+        (
+            "custom_repairs",
+            [
+                ("internal_notes", "TEXT NOT NULL DEFAULT ''"),
+                ("updated_at", "TEXT NOT NULL DEFAULT ''"),
+            ],
+        ),
+        (
+            "users",
+            [
+                ("role", "TEXT NOT NULL DEFAULT 'buyer'"),
+                ("totp_secret", "TEXT NOT NULL DEFAULT ''"),
+                ("totp_enabled", "INTEGER NOT NULL DEFAULT 0"),
+            ],
+        ),
+    ]
+    for table, cols in col_migrations:
+        if IS_POSTGRES:
+            for col_name, col_def in cols:
+                cur.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col_name} {col_def}")
+        else:
+            existing = {r[1] for r in cur.execute(f"PRAGMA table_info({table})").fetchall()}
+            for col_name, col_def in cols:
+                if col_name not in existing:
+                    cur.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
+
+    cur.execute("SELECT COUNT(*) FROM settings WHERE key = 'schema_sprint2_v1'")
+    if cur.fetchone()[0]:
+        cur.execute("UPDATE settings SET value = '1' WHERE key = 'schema_sprint2_v1'")
+    else:
+        cur.execute("INSERT INTO settings (key, value) VALUES ('schema_sprint2_v1', '1')")
+    conn.commit()
 
 
 def _ensure_product_columns(conn, cur) -> None:
@@ -328,6 +436,7 @@ def _init_db_locked() -> None:
             _sync_dedicated_product_images(conn, cur)
             _ensure_indexes(conn, cur)
             _ensure_product_columns(conn, cur)
+            _ensure_sprint2_schema(conn, cur)
             conn.close()
             return
     except Exception:
@@ -489,6 +598,7 @@ def _init_db_locked() -> None:
         cur.execute(stmt)
     _ensure_indexes(conn, cur)
     _ensure_product_columns(conn, cur)
+    _ensure_sprint2_schema(conn, cur)
 
     # Seed initial rates if missing
     cur.execute("SELECT COUNT(*) FROM rates WHERE id = 1")
@@ -737,22 +847,72 @@ def update_rates(
     silver_1kg: float,
     source: str,
     is_manual_override: int = 1,
+    actor: str = "system",
+    reason: str = "",
 ) -> dict:
+    init_db()
     conn = get_conn()
     ts = now_str()
-    conn.execute(
-        """
-        UPDATE rates
-        SET gold_24k_10g = ?, gold_22k_10g = ?, gold_18k_10g = ?, silver_1kg = ?,
-            source = ?, is_manual_override = ?, updated_at = ?
-        WHERE id = 1
-        """,
-        (gold_24k_10g, gold_22k_10g, gold_18k_10g, silver_1kg, source, is_manual_override, ts),
-    )
-    conn.commit()
-    conn.close()
+    try:
+        prev = conn.execute("SELECT * FROM rates WHERE id = 1").fetchone()
+        conn.execute(
+            """
+            UPDATE rates
+            SET gold_24k_10g = ?, gold_22k_10g = ?, gold_18k_10g = ?, silver_1kg = ?,
+                source = ?, is_manual_override = ?, updated_at = ?
+            WHERE id = 1
+            """,
+            (gold_24k_10g, gold_22k_10g, gold_18k_10g, silver_1kg, source, is_manual_override, ts),
+        )
+        changed = (
+            not prev
+            or float(prev["gold_24k_10g"]) != float(gold_24k_10g)
+            or float(prev["gold_22k_10g"]) != float(gold_22k_10g)
+            or float(prev["gold_18k_10g"]) != float(gold_18k_10g)
+            or float(prev["silver_1kg"]) != float(silver_1kg)
+        )
+        if is_manual_override or changed:
+            conn.execute(
+                """
+                INSERT INTO rate_history (
+                    old_24k, old_22k, old_18k, old_silver,
+                    new_24k, new_22k, new_18k, new_silver,
+                    source, is_manual_override, actor, reason, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    float(prev["gold_24k_10g"]) if prev else float(gold_24k_10g),
+                    float(prev["gold_22k_10g"]) if prev else float(gold_22k_10g),
+                    float(prev["gold_18k_10g"]) if prev else float(gold_18k_10g),
+                    float(prev["silver_1kg"]) if prev else float(silver_1kg),
+                    float(gold_24k_10g),
+                    float(gold_22k_10g),
+                    float(gold_18k_10g),
+                    float(silver_1kg),
+                    (source or "")[:120],
+                    int(bool(is_manual_override)),
+                    (actor or "system")[:80],
+                    (reason or "")[:240],
+                    ts,
+                ),
+            )
+        conn.commit()
+    finally:
+        conn.close()
     invalidate_cache()
     return get_rates()
+
+
+def list_rate_history(limit: int = 30) -> list[dict]:
+    init_db()
+    conn = get_conn()
+    try:
+        return [
+            dict(r)
+            for r in conn.execute("SELECT * FROM rate_history ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        ]
+    finally:
+        conn.close()
 
 
 def list_products(
@@ -855,6 +1015,282 @@ def get_product(product_id: int) -> dict | None:
         d["stock_status"] = "in_stock" if d.get("in_stock", 1) else "out_of_stock"
     d.update(calculate_item_price(d, rates))
     return d
+
+
+def update_product(
+    product_id: int,
+    *,
+    category: str,
+    metal: str,
+    name_en: str,
+    name_kn: str,
+    desc_en: str,
+    desc_kn: str,
+    weight_grams: float,
+    making_charge: float,
+    image_url: str,
+    stock_status: str = "in_stock",
+    net_weight_grams: Optional[float] = None,
+    huid_code: str = "",
+) -> Optional[dict]:
+    init_db()
+    clean_stock = stock_status.strip() if stock_status.strip() in ALLOWED_STOCK_STATUSES else "in_stock"
+    in_stock_flag = 0 if clean_stock == "out_of_stock" else 1
+    conn = get_conn()
+    try:
+        existing = conn.execute("SELECT id FROM products WHERE id = ?", (int(product_id),)).fetchone()
+        if not existing:
+            return None
+        conn.execute(
+            """
+            UPDATE products
+            SET category = ?, metal = ?, name_en = ?, name_kn = ?, desc_en = ?, desc_kn = ?,
+                weight_grams = ?, making_charge = ?, image_url = ?, in_stock = ?,
+                stock_status = ?, net_weight_grams = ?, huid_code = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                category.strip()[:40],
+                metal.strip()[:40],
+                name_en.strip()[:120],
+                name_kn.strip()[:120],
+                desc_en.strip()[:400],
+                desc_kn.strip()[:400],
+                float(weight_grams),
+                float(making_charge),
+                image_url.strip()[:200],
+                in_stock_flag,
+                clean_stock,
+                net_weight_grams,
+                huid_code.strip().upper()[:20],
+                now_str(),
+                int(product_id),
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    invalidate_cache()
+    return get_product(int(product_id))
+
+
+def set_product_archived(product_id: int, archived: bool) -> Optional[dict]:
+    init_db()
+    conn = get_conn()
+    try:
+        existing = conn.execute("SELECT id FROM products WHERE id = ?", (int(product_id),)).fetchone()
+        if not existing:
+            return None
+        conn.execute(
+            "UPDATE products SET is_archived = ?, updated_at = ? WHERE id = ?",
+            (1 if archived else 0, now_str(), int(product_id)),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    invalidate_cache()
+    return get_product(int(product_id))
+
+
+def is_valid_status_transition(current_status: str, new_status: str) -> bool:
+    if new_status not in ALLOWED_ORDER_STATUSES:
+        return False
+    if current_status == new_status:
+        return True
+    return new_status in ALLOWED_TRANSITIONS.get(current_status, set())
+
+
+def _update_record_status_guarded(
+    table: str,
+    code_col: str,
+    record_type: str,
+    record_id: int,
+    new_status: str,
+    actor: str = "owner",
+    note: str = "",
+    internal_notes: Optional[str] = None,
+) -> tuple[bool, Optional[dict], str]:
+    init_db()
+    if new_status not in ALLOWED_ORDER_STATUSES:
+        return False, None, "Invalid status"
+    conn = get_conn()
+    ts = now_str()
+    try:
+        row = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (int(record_id),)).fetchone()
+        if not row:
+            return False, None, "Record not found"
+        old_status = str(row["status"])
+        if not is_valid_status_transition(old_status, new_status):
+            return False, None, f"Cannot change status from {old_status} to {new_status}"
+        existing_internal = str(row["internal_notes"] or "") if "internal_notes" in (row.keys() if hasattr(row, "keys") else ()) else ""
+        clean_internal = existing_internal if internal_notes is None else (internal_notes or "").strip()[:500]
+        conn.execute(
+            f"UPDATE {table} SET status = ?, internal_notes = ?, updated_at = ? WHERE id = ?",
+            (new_status, clean_internal, ts, int(record_id)),
+        )
+        if old_status != new_status or note.strip():
+            conn.execute(
+                """
+                INSERT INTO order_status_history (
+                    record_type, record_id, record_code, from_status, to_status, actor, note, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    record_type,
+                    int(record_id),
+                    str(row[code_col]),
+                    old_status,
+                    new_status,
+                    (actor or "owner")[:80],
+                    (note or "")[:300],
+                    ts,
+                ),
+            )
+        updated = dict(conn.execute(f"SELECT * FROM {table} WHERE id = ?", (int(record_id),)).fetchone())
+        conn.commit()
+        updated["_status_changed"] = old_status != new_status
+        return True, updated, ""
+    finally:
+        conn.close()
+
+
+def update_order_status_guarded(
+    order_id: int,
+    new_status: str,
+    actor: str = "owner",
+    note: str = "",
+    internal_notes: Optional[str] = None,
+) -> tuple[bool, Optional[dict], str]:
+    return _update_record_status_guarded("orders", "order_code", "order", order_id, new_status, actor, note, internal_notes)
+
+
+def update_repair_status_guarded(
+    req_id: int,
+    new_status: str,
+    actor: str = "owner",
+    note: str = "",
+    internal_notes: Optional[str] = None,
+) -> tuple[bool, Optional[dict], str]:
+    return _update_record_status_guarded("custom_repairs", "request_code", "repair", req_id, new_status, actor, note, internal_notes)
+
+
+def _list_filtered_records(table: str, code_col: str, q: str = "", status: str = "", limit: int = 200) -> list[dict]:
+    init_db()
+    conn = get_conn()
+    try:
+        sql = f"SELECT * FROM {table} WHERE 1=1"
+        params: list = []
+        clean_status = (status or "").strip()
+        if clean_status and clean_status != "all":
+            sql += " AND status = ?"
+            params.append(clean_status)
+        clean_q = (q or "").strip()
+        if clean_q:
+            sql += f" AND (LOWER({code_col}) LIKE LOWER(?) OR LOWER(customer_name) LIKE LOWER(?) OR phone LIKE ?)"
+            pat = f"%{clean_q}%"
+            params.extend([pat, pat, pat])
+        sql += " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+    finally:
+        conn.close()
+
+
+def list_admin_orders(q: str = "", status: str = "", limit: int = 200) -> list[dict]:
+    return _list_filtered_records("orders", "order_code", q=q, status=status, limit=limit)
+
+
+def list_admin_repairs(q: str = "", status: str = "", limit: int = 200) -> list[dict]:
+    return _list_filtered_records("custom_repairs", "request_code", q=q, status=status, limit=limit)
+
+
+def log_audit(
+    actor: str,
+    role: str,
+    action: str,
+    target: str = "",
+    meta: Optional[dict] = None,
+    ip_address: str = "",
+) -> None:
+    conn = None
+    try:
+        init_db()
+        conn = get_conn()
+        conn.execute(
+            """
+            INSERT INTO audit_logs (actor, role, action, target, meta_json, ip_address, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                (actor or "owner")[:80],
+                (role or "owner")[:20],
+                action[:60],
+                (target or "")[:120],
+                json.dumps(meta or {}, ensure_ascii=False)[:1000],
+                (ip_address or "")[:64],
+                now_str(),
+            ),
+        )
+        conn.commit()
+    except Exception as exc:
+        _LOG.warning("Failed to write audit log", extra={"extra_data": {"err": str(exc)[:120]}})
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def list_audit_logs(limit: int = 60) -> list[dict]:
+    init_db()
+    conn = get_conn()
+    try:
+        return [
+            dict(r)
+            for r in conn.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        ]
+    finally:
+        conn.close()
+
+
+def list_status_history(limit: int = 100) -> list[dict]:
+    init_db()
+    conn = get_conn()
+    try:
+        return [
+            dict(r)
+            for r in conn.execute("SELECT * FROM order_status_history ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        ]
+    finally:
+        conn.close()
+
+
+def generate_totp_secret() -> str:
+    """Generate a 160-bit Base32 TOTP secret using stdlib CSPRNG."""
+    return base64.b32encode(_secrets.token_bytes(20)).decode("ascii").rstrip("=")
+
+
+def _totp_at(secret_b32: str, counter: int) -> str:
+    padded = secret_b32.strip().replace(" ", "").upper()
+    pad_len = (-len(padded)) % 8
+    key = base64.b32decode(padded + ("=" * pad_len), casefold=True)
+    msg = struct.pack(">Q", counter)
+    digest = _hmac.new(key, msg, _hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    code_int = (struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF) % 1_000_000
+    return f"{code_int:06d}"
+
+
+def verify_totp(secret_b32: str, code: str, window: int = 1) -> bool:
+    clean_code = re.sub(r"\s+", "", code or "")
+    if not secret_b32 or not re.fullmatch(r"\d{6}", clean_code):
+        return False
+    now_step = int(time.time()) // 30
+    try:
+        for offset in range(-window, window + 1):
+            if _hmac.compare_digest(_totp_at(secret_b32, now_step + offset), clean_code):
+                return True
+    except Exception:
+        return False
+    return False
 
 
 def next_code(prefix: str, table: str, col: str, offset: int = 0) -> str:
@@ -1182,8 +1618,8 @@ def restore_backup_data(backup_data: dict) -> dict:
                 conn.execute(
                     """
                     INSERT INTO users (
-                        full_name, phone, email, village_address, password_hash, email_verified, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        full_name, phone, email, village_address, password_hash, email_verified, role, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         str(u.get("full_name") or "Customer"),
@@ -1192,6 +1628,7 @@ def restore_backup_data(backup_data: dict) -> dict:
                         str(u.get("village_address") or ""),
                         "!RESTORED_RESET_REQUIRED",
                         int(u.get("email_verified") or 0),
+                        u.get("role") if u.get("role") in ALLOWED_USER_ROLES else "buyer",
                         str(u.get("created_at") or now_str()),
                     ),
                 )
@@ -1436,7 +1873,54 @@ def _sanitize_user_row(row) -> Optional[dict]:
         return None
     d = dict(row)
     d.pop("password_hash", None)
+    d.pop("totp_secret", None)
+    d["role"] = d.get("role") or "buyer"
+    d["totp_enabled"] = bool(d.get("totp_enabled"))
     return d
+
+
+def set_user_role_by_identifier(identifier: str, role: str) -> tuple[bool, Optional[dict], str]:
+    init_db()
+    clean_role = (role or "").strip().lower()
+    if clean_role not in ALLOWED_USER_ROLES:
+        return False, None, "Invalid role"
+    user = find_user_by_identifier(identifier, include_hash=False)
+    if not user:
+        return False, None, "Account not found"
+    conn = get_conn()
+    try:
+        conn.execute("UPDATE users SET role = ? WHERE id = ?", (clean_role, int(user["id"])))
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (int(user["id"]),)).fetchone()
+        conn.commit()
+        return True, _sanitize_user_row(row), ""
+    finally:
+        conn.close()
+
+
+def get_user_totp_secret(user_id: int) -> tuple[bool, str]:
+    init_db()
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT totp_enabled, totp_secret FROM users WHERE id = ?", (int(user_id),)).fetchone()
+        if not row:
+            return False, ""
+        return bool(row["totp_enabled"]), str(row["totp_secret"] or "")
+    finally:
+        conn.close()
+
+
+def set_user_totp(user_id: int, secret_b32: str, enabled: bool) -> bool:
+    init_db()
+    conn = get_conn()
+    try:
+        conn.execute(
+            "UPDATE users SET totp_secret = ?, totp_enabled = ? WHERE id = ?",
+            ((secret_b32 or "").strip()[:64], 1 if enabled else 0, int(user_id)),
+        )
+        conn.commit()
+        return True
+    finally:
+        conn.close()
 
 
 def get_user_by_id(user_id: int) -> Optional[dict]:
@@ -1780,6 +2264,7 @@ def get_user_orders_and_repairs(phone_raw: str) -> dict:
         if normalize_phone(r["phone"]) != norm:
             continue
         d = dict(r)
+        d.pop("internal_notes", None)
         try:
             d["items"] = json.loads(d.get("items_json") or "[]")
         except Exception:
@@ -1790,7 +2275,9 @@ def get_user_orders_and_repairs(phone_raw: str) -> dict:
     for r in repair_rows:
         if normalize_phone(r["phone"]) != norm:
             continue
-        repairs.append(dict(r))
+        d = dict(r)
+        d.pop("internal_notes", None)
+        repairs.append(d)
 
     return {"orders": orders, "repairs": repairs}
 
@@ -1835,7 +2322,7 @@ def list_users_admin(limit: int = 30) -> list[dict]:
         rows = [
             dict(r)
             for r in conn.execute(
-                "SELECT id, full_name, phone, email, village_address, email_verified, created_at FROM users ORDER BY id DESC LIMIT ?",
+                "SELECT id, full_name, phone, email, village_address, email_verified, role, totp_enabled, created_at FROM users ORDER BY id DESC LIMIT ?",
                 (limit,),
             ).fetchall()
         ]
@@ -1845,7 +2332,7 @@ def list_users_admin(limit: int = 30) -> list[dict]:
 
 
 def export_backup_data() -> dict:
-    """Export non-secret business data (rates, products, orders, repairs, user summaries) for disaster recovery."""
+    """Export non-secret business data (rates, products, orders, repairs, audit trails, user summaries) for disaster recovery."""
     init_db()
     conn = get_conn()
     try:
@@ -1853,10 +2340,13 @@ def export_backup_data() -> dict:
         products_rows = [dict(r) for r in conn.execute("SELECT * FROM products ORDER BY id ASC").fetchall()]
         orders_rows = [dict(r) for r in conn.execute("SELECT * FROM orders ORDER BY id DESC LIMIT 1000").fetchall()]
         repairs_rows = [dict(r) for r in conn.execute("SELECT * FROM custom_repairs ORDER BY id DESC LIMIT 1000").fetchall()]
+        rate_history_rows = [dict(r) for r in conn.execute("SELECT * FROM rate_history ORDER BY id DESC LIMIT 500").fetchall()]
+        status_history_rows = [dict(r) for r in conn.execute("SELECT * FROM order_status_history ORDER BY id DESC LIMIT 1000").fetchall()]
+        audit_rows = [dict(r) for r in conn.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 1000").fetchall()]
         users_rows = [
             dict(r)
             for r in conn.execute(
-                "SELECT id, full_name, phone, email, village_address, email_verified, created_at FROM users ORDER BY id ASC LIMIT 2000"
+                "SELECT id, full_name, phone, email, village_address, email_verified, role, created_at FROM users ORDER BY id ASC LIMIT 2000"
             ).fetchall()
         ]
         return {
@@ -1866,6 +2356,9 @@ def export_backup_data() -> dict:
             "products": products_rows,
             "orders": orders_rows,
             "custom_repairs": repairs_rows,
+            "rate_history": rate_history_rows,
+            "order_status_history": status_history_rows,
+            "audit_logs": audit_rows,
             "users": users_rows,
         }
     finally:
@@ -1966,8 +2459,8 @@ def restore_backup_data(backup_data: dict) -> dict:
                 conn.execute(
                     """
                     INSERT INTO users (
-                        full_name, phone, email, village_address, password_hash, email_verified, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        full_name, phone, email, village_address, password_hash, email_verified, role, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         str(u.get("full_name") or "Customer"),
@@ -1976,6 +2469,7 @@ def restore_backup_data(backup_data: dict) -> dict:
                         str(u.get("village_address") or ""),
                         "!RESTORED_RESET_REQUIRED",
                         int(u.get("email_verified") or 0),
+                        u.get("role") if u.get("role") in ALLOWED_USER_ROLES else "buyer",
                         str(u.get("created_at") or now_str()),
                     ),
                 )
