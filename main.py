@@ -326,6 +326,16 @@ templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 templates.env.filters["inr"] = format_inr
 
 
+def is_pwa_mode(request: Request) -> bool:
+    q = request.query_params
+    if q.get("app") == "0":
+        return False
+    return q.get("source") == "pwa" or q.get("app") == "1"
+
+
+templates.env.globals["is_pwa_mode"] = is_pwa_mode
+
+
 def get_lang(lang_cookie: Optional[str]) -> str:
     return "kn" if lang_cookie == "kn" else "en"
 
@@ -1240,11 +1250,38 @@ def pwa_manifest(request: Request):
         "start_url": "/?source=pwa",
         "scope": "/",
         "display": "standalone",
+        "display_override": ["standalone", "minimal-ui"],
         "orientation": "portrait",
         "background_color": "#121212",
         "theme_color": "#121212",
         "lang": "kn-IN" if is_kn else "en-IN",
         "categories": ["shopping", "lifestyle"],
+        "shortcuts": [
+            {
+                "name": "ಚಿನ್ನ ಬೆಲೆ ಕ್ಯಾಲ್ಕುಲೇಟರ್" if is_kn else "Gold Calculator",
+                "short_name": "ಕ್ಯಾಲ್ಕುಲೇಟರ್" if is_kn else "Calculator",
+                "url": "/?source=pwa&app_tab=calc",
+                "icons": [{"src": "/static/images/app-icon-192.png", "sizes": "192x192", "type": "image/png"}],
+            },
+            {
+                "name": "ಕಸ್ಟಮ್ / ರಿಪೇರಿ ಬುಕ್" if is_kn else "Custom & Repair",
+                "short_name": "ಕಸ್ಟಮ್" if is_kn else "Repair",
+                "url": "/?source=pwa&app_tab=repair",
+                "icons": [{"src": "/static/images/app-icon-192.png", "sizes": "192x192", "type": "image/png"}],
+            },
+            {
+                "name": "ಆರ್ಡರ್ ಟ್ರ್ಯಾಕ್" if is_kn else "Track Order",
+                "short_name": "ಟ್ರ್ಯಾಕ್" if is_kn else "Track",
+                "url": "/track?source=pwa",
+                "icons": [{"src": "/static/images/app-icon-192.png", "sizes": "192x192", "type": "image/png"}],
+            },
+            {
+                "name": "ನನ್ನ ಇಷ್ಟಪಟ್ಟಿ" if is_kn else "My Wishlist",
+                "short_name": "ಇಷ್ಟಪಟ್ಟಿ" if is_kn else "Wishlist",
+                "url": "/account?source=pwa#my-wishlist",
+                "icons": [{"src": "/static/images/app-icon-192.png", "sizes": "192x192", "type": "image/png"}],
+            },
+        ],
         "icons": [
             {
                 "src": "/static/images/app-icon-192.png",

@@ -329,6 +329,11 @@
         const totalQty = cart.reduce((acc, i) => acc + Number(i.quantity || 0), 0);
         const computedTotal = cart.reduce((acc, i) => acc + Number(i.price || 0) * Number(i.quantity || 0), 0);
         if (navCount) navCount.textContent = String(totalQty);
+        const appCartBadge = document.getElementById("app-cart-badge");
+        if (appCartBadge) {
+            appCartBadge.textContent = String(totalQty);
+            appCartBadge.hidden = totalQty <= 0;
+        }
         if (clearCartBtn) clearCartBtn.hidden = cart.length === 0;
         syncFloatingCartBar(totalQty, computedTotal);
 
@@ -1086,4 +1091,65 @@
             }
         });
     });
+
+    // 10. Native App Shell Bottom Tab Switching & More Menu
+    (function setupAppShell() {
+        const activePage = document.body.dataset.activePage || "home";
+        const tabLinks = document.querySelectorAll(".app-bottom-nav .app-tab-item[data-app-tab]");
+
+        function switchHomeTab(tabName) {
+            const valid = /^(shop|calc|repair|cart)$/.test(tabName) ? tabName : "shop";
+            document.body.dataset.appTab = valid;
+            tabLinks.forEach((el) => {
+                if (activePage === "home") {
+                    el.classList.toggle("active", el.dataset.appTab === valid);
+                }
+            });
+            window.scrollTo({ top: 0, behavior: "auto" });
+        }
+
+        if (activePage === "home") {
+            switchHomeTab(document.body.dataset.appTab || "shop");
+        }
+
+        tabLinks.forEach((link) => {
+            const tab = link.dataset.appTab;
+            if (!tab || tab === "account") return;
+            link.addEventListener("click", (e) => {
+                if (activePage === "home" && document.body.classList.contains("is-pwa-app")) {
+                    e.preventDefault();
+                    switchHomeTab(tab);
+                    try {
+                        const url = new URL(window.location.href);
+                        url.searchParams.set("app_tab", tab);
+                        window.history.replaceState({}, "", url.toString());
+                    } catch (_) {}
+                }
+            });
+        });
+
+        document.querySelectorAll("[data-jump-tab]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                if (activePage === "home") switchHomeTab(btn.dataset.jumpTab);
+            });
+        });
+
+        const moreBtn = document.getElementById("app-more-btn");
+        const moreSheet = document.getElementById("app-more-sheet");
+        const moreClose = document.getElementById("app-more-close");
+        if (moreBtn && moreSheet) {
+            moreBtn.addEventListener("click", () => { moreSheet.hidden = false; });
+        }
+        if (moreClose && moreSheet) {
+            moreClose.addEventListener("click", () => { moreSheet.hidden = true; });
+        }
+        if (moreSheet) {
+            moreSheet.addEventListener("click", (e) => {
+                if (e.target === moreSheet) moreSheet.hidden = true;
+            });
+            document.addEventListener("keydown", (e) => {
+                if (e.key === "Escape" && !moreSheet.hidden) moreSheet.hidden = true;
+            });
+        }
+    })();
 })();

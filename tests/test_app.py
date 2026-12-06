@@ -1102,3 +1102,30 @@ def test_wishlist_toggle_and_compare_markup(client):
     assert r_w2.status_code == 200
     assert r_w2.json()["saved"] is False
     client.cookies.clear()
+
+
+def test_pwa_app_shell_mode_and_manifest_shortcuts(client):
+    r_web = client.get("/")
+    assert r_web.status_code == 200
+    assert '<body class="dark-mode"' in r_web.text
+    assert 'class="app-bottom-nav"' in r_web.text
+
+    r_pwa = client.get("/?source=pwa")
+    assert r_pwa.status_code == 200
+    assert '<body class="dark-mode is-pwa-app"' in r_pwa.text
+    assert 'data-app-tab="shop"' in r_pwa.text
+    assert 'data-app-views="shop,calc"' in r_pwa.text
+    assert 'data-app-views="repair"' in r_pwa.text
+    assert 'id="app-cart-badge"' in r_pwa.text
+    assert 'id="app-more-sheet"' in r_pwa.text
+
+    r_app_preview = client.get("/?app=1")
+    assert r_app_preview.status_code == 200
+    assert "is-pwa-app" in r_app_preview.text
+
+    r_man = client.get("/manifest.webmanifest")
+    assert r_man.status_code == 200
+    m = r_man.json()
+    assert m["display"] == "standalone"
+    assert len(m.get("shortcuts", [])) >= 4
+    assert any("app_tab=calc" in s["url"] for s in m["shortcuts"])

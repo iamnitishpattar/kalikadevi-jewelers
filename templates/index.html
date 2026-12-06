@@ -2,7 +2,7 @@
 {% block content %}
 
 <!-- HERO -->
-<section id="hero">
+<section id="hero" class="website-only-sec">
     <div aria-hidden="true" id="dark"></div>
     <div class="container hero-content">
         <div class="heroText">
@@ -19,7 +19,7 @@
 </section>
 
 <!-- 4 STAGGERED OVERLAPPING CARDS -->
-<section id="cards">
+<section id="cards" class="website-only-sec">
     <div class="container">
         <div class="card">
             <img aria-hidden="true" src="/static/images/gem.svg" alt="" width="76" height="76">
@@ -46,7 +46,7 @@
 </section>
 
 <!-- LIVE GOLD & SILVER RATE STRIP -->
-<section class="rate-strip" id="live-rates">
+<section class="rate-strip" id="live-rates" data-app-views="shop,calc">
     <div class="container rate-strip-inner">
         <div class="rate-badge-title">
             <span class="live-dot"></span>
@@ -81,8 +81,32 @@
     </div>
 </section>
 
+<!-- NATIVE APP QUICK ACTION TILES (App Mode Home Shortcuts) -->
+<section class="app-only-block app-quick-section" data-app-views="shop">
+    <div class="container">
+        <div class="app-quick-actions">
+            <button type="button" class="app-quick-tile" data-jump-tab="calc">
+                <span>&#129518;</span>
+                <strong>{{ t.app_tab_calc }}</strong>
+            </button>
+            <button type="button" class="app-quick-tile" data-jump-tab="repair">
+                <span>&#10024;</span>
+                <strong>{{ t.app_tab_repair }}</strong>
+            </button>
+            <a class="app-quick-tile" href="/track">
+                <span>&#128230;</span>
+                <strong>{{ t.app_tab_track }}</strong>
+            </a>
+            <a class="app-quick-tile" href="{{ '/account#my-wishlist' if request.state.user else '/login?next=/account#my-wishlist' }}">
+                <span>&#9829;</span>
+                <strong>{{ t.wish_save }}</strong>
+            </a>
+        </div>
+    </div>
+</section>
+
 <!-- INTERACTIVE GOLD & SILVER CALCULATOR + SHOP QUOTE -->
-<section id="gold-calculator" class="standard">
+<section id="gold-calculator" class="standard" data-app-views="calc">
     <div class="container">
         <span class="sub">{{ t.calc_sub }}</span>
         <div class="neon"><span>{{ t.calc_sub }}</span></div>
@@ -160,7 +184,7 @@
 </section>
 
 <!-- ABOUT SECTION -->
-<section id="about" class="standard">
+<section id="about" class="standard website-only-sec">
     <div class="container">
         <div class="about-visual">
             <img loading="lazy" src="/static/images/workshop-craft.jpg" alt="Kalikadevi Jewelers Goldsmith Craftsmanship">
@@ -177,7 +201,7 @@
 </section>
 
 <!-- SERVICES SECTION -->
-<section id="services" class="standard">
+<section id="services" class="standard website-only-sec">
     <div class="container">
         <span class="sub">{{ t.services_sub }}</span>
         <div class="neon"><span>{{ t.services_sub }}</span></div>
@@ -222,7 +246,7 @@
 </section>
 
 <!-- PORTFOLIO / SHOWCASE GRID + ALL-ORNAMENTS ONLINE ORDERING -->
-<section id="portfolio" class="standard">
+<section id="portfolio" class="standard website-only-sec">
     <div class="container">
         <span class="sub">{{ t.portfolio_sub }}</span>
         <div class="neon"><span>{{ t.portfolio_sub }}</span></div>
@@ -243,8 +267,9 @@
 </section>
 
 <!-- INTERACTIVE ONLINE ORDERING CATALOG -->
-<section id="order-catalog" class="standard">
+<section id="order-catalog" class="standard" data-app-views="shop,cart">
     <div class="container">
+        <div id="app-catalog-view" data-app-views="shop">
         <div class="catalog-controls">
             <div class="search-row">
                 <form id="catalog-search-form" class="search-input-wrap" role="search">
@@ -369,9 +394,19 @@
                 <div id="compare-table-wrap" class="table-scroll"></div>
             </div>
         </div>
+        <div class="app-only-block app-store-mini-card">
+            <strong>{{ t.brand }} — {{ t.quality_sig }}</strong>
+            <p style="margin:0.3em 0 0.6em; font-size:0.8em; opacity:0.85;">Kokatnur, Tq Sindagi, Dist Vijaypura - 586115</p>
+            <div style="display:flex; gap:0.6em; flex-wrap:wrap; justify-content:center;">
+                <a class="button-outline-red" href="tel:+919980084378">Call +91 99800 84378</a>
+                <a class="button-outline-red" href="https://maps.app.goo.gl/WDEdER5TWP16D8hR7" target="_blank" rel="noopener">{{ t.ux_maps_btn }} &nearr;</a>
+                <a class="button-outline-red" href="/policies">{{ t.nav_policies }}</a>
+            </div>
+        </div>
+        </div>
 
         <!-- CART & ACCOUNT-VERIFIED CHECKOUT -->
-        <div class="panel-box" id="cart-section">
+        <div class="panel-box" id="cart-section" data-app-views="cart">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.6em; margin-bottom: 0.6em;">
                 <h2 style="margin:0;">{{ t.cart_title }}</h2>
                 <button type="button" id="clear-cart-btn" class="clear-cart-btn" hidden>{{ t.ux_clear_cart }}</button>
@@ -453,7 +488,7 @@
 </section>
 
 <!-- CUSTOM DESIGN & JEWELLERY REPAIR BOOKING -->
-<section id="custom-repair" class="standard">
+<section id="custom-repair" class="standard" data-app-views="repair">
     <div class="container">
         <span class="sub">{{ t.custom_sub }}</span>
         <div class="neon"><span>{{ t.custom_sub }}</span></div>
@@ -534,7 +569,7 @@
 </section>
 
 <!-- REVIEWS -->
-<section id="reviews" class="standard">
+<section id="reviews" class="standard website-only-sec">
     <div class="container">
         <span class="sub">{{ t.reviews_sub }}</span>
         <div class="neon"><span>{{ t.reviews_sub }}</span></div>
@@ -562,7 +597,7 @@
 </section>
 
 <!-- QUALITIES / OWNER SPLIT -->
-<section id="quality" class="standard">
+<section id="quality" class="standard website-only-sec">
     <div class="container">
         <div class="content">
             <span class="sub">{{ t.quality_sub }}</span>

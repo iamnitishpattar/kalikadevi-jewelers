@@ -1177,3 +1177,433 @@ body.dark-mode .admin-status-form select {
   max-height: 85vh;
   overflow-y: auto;
 }
+
+/* Native App Shell Layout (Activated automatically in installed PWA / ?app=1 / ?source=pwa) */
+.app-top-bar,
+.app-bottom-nav,
+.app-more-sheet,
+.app-only-block {
+  display: none;
+}
+
+.app-more-sheet[hidden] {
+  display: none !important;
+}
+
+@media (display-mode: standalone) {
+  header .header-controls,
+  header .mobile-wrapper,
+  header nav,
+  #footer,
+  #floating-cart-bar {
+    display: none !important;
+  }
+}
+
+body.is-pwa-app {
+  font-size: 16px !important;
+  padding-top: calc(3.75em + env(safe-area-inset-top));
+  padding-bottom: calc(5.1em + env(safe-area-inset-bottom));
+}
+
+body.is-pwa-app header .header-controls,
+body.is-pwa-app header .mobile-wrapper,
+body.is-pwa-app header nav,
+body.is-pwa-app .website-only-sec,
+body.is-pwa-app #footer,
+body.is-pwa-app #floating-cart-bar {
+  display: none !important;
+}
+
+body.is-pwa-app .app-only-block {
+  display: block;
+}
+
+body.is-pwa-app .app-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6em;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2200;
+  height: calc(56px + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) 0.85em 0;
+  background: rgba(255, 255, 255, 0.96);
+  border-bottom: 1px solid rgba(250, 32, 68, 0.3);
+  backdrop-filter: blur(12px);
+}
+
+body.is-pwa-app.dark-mode .app-top-bar {
+  background: rgba(18, 18, 18, 0.95);
+}
+
+.app-top-left {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  min-width: 0;
+}
+
+.app-bar-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.app-title-block {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.15;
+}
+
+.app-title-block strong {
+  font-size: 0.96rem;
+  font-family: 'Russo', 'Noto Sans Kannada', sans-serif;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-title-block small {
+  font-size: 0.7rem;
+  opacity: 0.75;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-top-right {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  flex-shrink: 0;
+}
+
+.app-lang-btn {
+  padding: 0.35em 0.65em;
+  border: 1px solid var(--primary);
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+  color: inherit;
+  text-decoration: none;
+}
+
+body.is-pwa-app.dark-mode .app-lang-btn {
+  color: #fff;
+}
+
+.app-icon-btn {
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid rgba(250, 32, 68, 0.45);
+  background: transparent;
+  color: inherit;
+  font-size: 1.05rem;
+  text-decoration: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+body.is-pwa-app.dark-mode .app-icon-btn {
+  color: #fff;
+}
+
+body.is-pwa-app .app-bottom-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 2200;
+  height: calc(62px + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+  background: rgba(255, 255, 255, 0.98);
+  border-top: 1px solid rgba(250, 32, 68, 0.3);
+  backdrop-filter: blur(12px);
+}
+
+body.is-pwa-app.dark-mode .app-bottom-nav {
+  background: rgba(16, 16, 16, 0.97);
+}
+
+.app-tab-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  text-decoration: none;
+  color: #666;
+  font-size: 0.68rem;
+  font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+  padding: 6px 2px;
+  min-height: 48px;
+}
+
+body.is-pwa-app.dark-mode .app-tab-item {
+  color: #aaa;
+}
+
+.app-tab-item.active {
+  color: var(--primary) !important;
+}
+
+.app-tab-item.active svg {
+  transform: translateY(-1px);
+}
+
+.app-tab-icon-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.app-cart-badge {
+  position: absolute;
+  top: -6px;
+  right: -10px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #fff !important;
+  font-size: 10px;
+  line-height: 17px;
+  text-align: center;
+  font-family: 'BarlowBold', sans-serif;
+}
+
+.app-cart-badge[hidden] {
+  display: none !important;
+}
+
+/* App Tab View Switching on / */
+body.is-pwa-app[data-active-page="home"][data-app-tab="shop"] [data-app-views]:not([data-app-views*="shop"]) {
+  display: none !important;
+}
+body.is-pwa-app[data-active-page="home"][data-app-tab="calc"] [data-app-views]:not([data-app-views*="calc"]) {
+  display: none !important;
+}
+body.is-pwa-app[data-active-page="home"][data-app-tab="repair"] [data-app-views]:not([data-app-views*="repair"]) {
+  display: none !important;
+}
+body.is-pwa-app[data-active-page="home"][data-app-tab="cart"] [data-app-views]:not([data-app-views*="cart"]) {
+  display: none !important;
+}
+
+/* Native App Typography, Spacing & Mobile-First Controls */
+body.is-pwa-app #main > section {
+  padding: 0.7em 0 1em;
+}
+
+body.is-pwa-app:not([data-active-page="admin"]) #main > section > .container {
+  max-width: 680px;
+}
+
+@media (max-width: 960px) {
+  body.is-pwa-app .form-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+body.is-pwa-app .rate-strip {
+  padding: 0.65em 0;
+  border-top: none;
+}
+
+body.is-pwa-app .rate-badge-title {
+  font-size: 0.76rem;
+}
+
+body.is-pwa-app .rate-cards {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  width: 100%;
+  padding-bottom: 0.25em;
+  scrollbar-width: none;
+}
+
+body.is-pwa-app .rate-cards::-webkit-scrollbar,
+body.is-pwa-app .category-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+body.is-pwa-app .rate-pill {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-size: 0.78rem;
+  border-radius: 10px;
+  padding: 0.45em 0.75em;
+}
+
+body.is-pwa-app .rate-meta {
+  width: 100%;
+  justify-content: space-between;
+  font-size: 0.72rem;
+}
+
+.app-quick-section {
+  padding: 0.6em 0 0.2em !important;
+}
+
+.app-quick-actions {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.5em;
+}
+
+.app-quick-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25em;
+  padding: 0.6em 0.25em;
+  background: rgba(250, 32, 68, 0.08);
+  border: 1px solid rgba(250, 32, 68, 0.35);
+  border-radius: 12px;
+  color: inherit;
+  text-decoration: none;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+body.is-pwa-app.dark-mode .app-quick-tile {
+  background: #1a1718;
+  color: #fff;
+}
+
+.app-quick-tile span {
+  font-size: 1.2rem;
+  line-height: 1;
+}
+
+.app-quick-tile strong {
+  font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+  font-weight: 700;
+  font-size: 0.7rem;
+}
+
+body.is-pwa-app .catalog-controls {
+  margin: 0.6em 0 1em;
+  gap: 0.7em;
+}
+
+body.is-pwa-app .search-input-wrap {
+  width: 100%;
+}
+
+body.is-pwa-app .search-row select {
+  flex: 1 1 30%;
+  min-width: 0;
+  font-size: 0.78rem;
+  border-radius: 10px;
+}
+
+body.is-pwa-app .category-tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  justify-content: flex-start;
+  padding-bottom: 0.3em;
+  gap: 0.45em;
+  scrollbar-width: none;
+}
+
+body.is-pwa-app .cat-tab {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  border-radius: 999px;
+  padding: 0.45em 0.9em;
+  font-size: 0.78rem;
+}
+
+body.is-pwa-app .panel-box {
+  padding: 1.15em;
+  margin-top: 0.75em;
+  border-radius: 14px;
+}
+
+body.is-pwa-app .product-card {
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+body.is-pwa-app .product-desc {
+  font-size: 0.84rem;
+}
+
+body.is-pwa-app .price-breakdown {
+  font-size: 0.82rem;
+}
+
+body.is-pwa-app .floating-wa-btn {
+  bottom: calc(70px + env(safe-area-inset-bottom));
+  right: 12px;
+  padding: 10px;
+}
+
+body.is-pwa-app .floating-wa-btn span {
+  display: none;
+}
+
+body.is-pwa-app .compare-bar {
+  bottom: calc(72px + env(safe-area-inset-bottom));
+}
+
+.app-store-mini-card {
+  margin-top: 1.4em;
+  padding: 1em;
+  border: 1px dashed rgba(250, 32, 68, 0.4);
+  border-radius: 12px;
+  text-align: center;
+  font-size: 0.85em;
+}
+
+.app-more-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 2300;
+  background: rgba(0, 0, 0, 0.65);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.app-more-inner {
+  width: min(560px, 100%);
+  margin: 0 !important;
+  border-radius: 18px 18px 0 0 !important;
+  padding-bottom: calc(1.4em + env(safe-area-inset-bottom)) !important;
+}
+
+.app-more-links {
+  display: flex;
+  flex-direction: column;
+}
+
+.app-more-links a {
+  padding: 0.85em 0.4em;
+  border-bottom: 1px solid rgba(150, 150, 150, 0.2);
+  text-decoration: none;
+  color: inherit;
+  font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+  font-size: 0.92rem;
+}
+
+body.is-pwa-app.dark-mode .app-more-links a {
+  color: #fff;
+}
