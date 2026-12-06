@@ -7,3 +7,9 @@ kalikadevi.db
 .pytest_cache/
 .ruff_cache/
 .env
+*.apk
+*.aab
+*.jks
+*.keystore
+keystore.properties
+android-app/dist/

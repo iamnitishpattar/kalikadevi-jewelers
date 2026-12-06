@@ -39,7 +39,7 @@
     <script>
         (function() {
             try {
-                var isStandalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
+                var isStandalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true || (navigator.userAgent && navigator.userAgent.indexOf("KalikadeviGoldAndroidApp") !== -1);
                 var q = new URLSearchParams(window.location.search);
                 var tab = q.get("app_tab");
                 if (q.get("source") === "pwa" || q.get("app") === "1") {
