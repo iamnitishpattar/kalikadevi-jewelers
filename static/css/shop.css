@@ -1102,3 +1102,78 @@ body.dark-mode .admin-status-form select {
 .admin-edit-drawer {
   margin-top: 0.4em;
 }
+
+.calc-breakdown-box {
+  background: rgba(250, 32, 68, 0.06);
+  border: 1px solid rgba(250, 32, 68, 0.35);
+  padding: 0.9em 1em;
+  border-radius: 0.25em;
+}
+
+.card-tool-row {
+  display: flex;
+  gap: 0.5em;
+  margin-bottom: 0.45em;
+}
+
+.card-tool-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3em;
+  padding: 0.3em 0.5em;
+  font-size: 0.72em;
+  font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+  background: transparent;
+  color: inherit;
+  border: 1px solid rgba(250, 32, 68, 0.45);
+  border-radius: 0.2em;
+  cursor: pointer;
+}
+
+.card-tool-btn.active {
+  background: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
+}
+
+.compare-bar {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 4.1em;
+  z-index: 890;
+  background: #181616;
+  color: #fff;
+  border: 1px solid var(--primary);
+  border-radius: 999px;
+  padding: 0.45em 1em;
+  display: flex;
+  align-items: center;
+  gap: 0.65em;
+  font-size: 0.78em;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.compare-bar[hidden],
+.compare-modal[hidden] {
+  display: none !important;
+}
+
+.compare-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  background: rgba(0, 0, 0, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1em;
+}
+
+.compare-modal-inner {
+  width: min(760px, 100%);
+  max-height: 85vh;
+  overflow-y: auto;
+}

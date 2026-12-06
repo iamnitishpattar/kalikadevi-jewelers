@@ -52,6 +52,11 @@
                             data-price="{{ product.estimated_total }}">
                         {{ t.stock_labels.out_of_stock if product.stock_status == 'out_of_stock' else t.add_to_cart }}
                     </button>
+                    {% set is_wished = product.id in (wishlist_ids or []) %}
+                    <button type="button" class="button-outline-red wishlist-btn {{ 'active' if is_wished else '' }}" data-id="{{ product.id }}">
+                        <span>{{ '♥' if is_wished else '♡' }}</span>
+                        <span>{{ t.wish_saved if is_wished else t.wish_save }}</span>
+                    </button>
                     {% if request.state.user %}
                     <a class="button-outline-red" href="{{ product.wa_order_url }}" target="_blank" rel="noopener">
                         {{ 'WhatsApp ನಲ್ಲಿ ಆರ್ಡರ್ ಮಾಡಿ' if lang == 'kn' else 'Order on WhatsApp' }}

@@ -157,7 +157,9 @@
                 const st = p.stock_status || "in_stock";
                 const stockText = stockLabels[st] || st;
                 const isOutOfStock = st === "out_of_stock";
+                const isWished = !!p.in_wishlist;
                 const slugPath = p.slug ? `/product/${encodeURIComponent(p.slug)}` : "#order-catalog";
+                const isCompared = compareItems.some((c) => String(c.id) === String(p.id));
                 return `
                 <div class="product-card" data-id="${p.id}" data-stock="${esc(st)}">
                     <div class="product-img-wrap">
@@ -171,6 +173,25 @@
                         <h3><a href="${slugPath}" class="product-title-link">${esc(name)}</a></h3>
                         <p class="product-desc">${esc(desc)}</p>
                         <a class="product-detail-link" href="${slugPath}">${esc(T.view_details || "View Details")} &rarr;</a>
+                        <div class="card-tool-row">
+                            <button type="button" class="card-tool-btn wishlist-btn ${isWished ? "active" : ""}" data-id="${p.id}" aria-pressed="${isWished ? "true" : "false"}">
+                                <span>${isWished ? "♥" : "♡"}</span>
+                                <span>${esc(isWished ? (T.wish_saved || "Saved") : (T.wish_save || "Save"))}</span>
+                            </button>
+                            <button type="button" class="card-tool-btn compare-btn ${isCompared ? "active" : ""}"
+                                data-id="${p.id}"
+                                data-slug="${esc(p.slug || "")}"
+                                data-name="${esc(name)}"
+                                data-metal="${esc(p.metal)}"
+                                data-weight="${p.weight_grams}"
+                                data-net="${p.net_weight_grams || ""}"
+                                data-making="${p.making_charge}"
+                                data-stock="${esc(stockText)}"
+                                data-huid="${esc(p.huid_code || "")}"
+                                data-price="${p.estimated_total}">
+                                <span>⇄</span> <span>${esc(isCompared ? (T.compare_active || "Comparing") : (T.compare_btn || "Compare"))}</span>
+                            </button>
+                        </div>
                         <div class="product-footer">
                             <div class="price-breakdown">
                                 <div class="price-row"><span>${esc(T.weight_label)}</span><span>${p.weight_grams} g</span></div>
@@ -198,6 +219,7 @@
             })
             .join("");
         bindAddToCartButtons();
+        bindCardTools();
     }
 
     document.querySelectorAll("#category-tabs .cat-tab").forEach((tab) => {
@@ -540,13 +562,31 @@
         });
     }
 
-    // 6. Custom & Repair Request Submit
+    // 6. Custom & Repair Request Submit (+ optional reference photo upload)
+    async function uploadPhotoFile(fileInput, purpose) {
+        if (!fileInput || !fileInput.files || !fileInput.files[0]) return "";
+        const fd = new FormData();
+        fd.append("file", fileInput.files[0]);
+        fd.append("purpose", purpose || "reference");
+        const upRes = await fetch("/api/uploads", { method: "POST", body: fd });
+        const upData = await upRes.json();
+        if (upRes.status === 401) {
+            window.location.href = "/login?next=" + encodeURIComponent(window.location.pathname + window.location.hash);
+            throw new Error("Login required");
+        }
+        if (!upRes.ok) {
+            throw new Error(upData.detail || "Photo upload failed");
+        }
+        return upData;
+    }
+
     const repForm = document.getElementById("repair-form");
     if (repForm) {
         repForm.addEventListener("submit", async (e) => {
             e.preventDefault();
             const resBox = document.getElementById("repair-result");
             await runWithSubmitGuard(repForm, resBox, async () => {
+                const upRes = await uploadPhotoFile(document.getElementById("req-ref-file"), "reference");
                 const payload = {
                     request_type: document.getElementById("req-type").value,
                     payment_mode: document.getElementById("req-payment").value,
@@ -557,6 +597,7 @@
                     metal: document.getElementById("req-metal").value,
                     approx_weight: document.getElementById("req-weight").value,
                     description: document.getElementById("req-desc").value,
+                    reference_upload_id: upRes ? upRes.public_id : "",
                 };
                 const res = await fetch("/api/custom-repairs", {
                     method: "POST",
@@ -815,4 +856,234 @@
             if (navDownloadLi) navDownloadLi.hidden = true;
         });
     })();
+
+    // 9. Sprint 3: Interactive Gold/Silver Calculator, Wishlist, Compare & Admin Photo Uploads
+    let compareItems = [];
+    const compareBar = document.getElementById("compare-bar");
+    const compareBarLabel = document.getElementById("compare-bar-label");
+    const openCompareBtn = document.getElementById("open-compare-btn");
+    const clearCompareBtn = document.getElementById("clear-compare-btn");
+    const compareModal = document.getElementById("compare-modal");
+    const closeCompareBtn = document.getElementById("close-compare-btn");
+    const compareTableWrap = document.getElementById("compare-table-wrap");
+
+    function updateCompareBar() {
+        if (!compareBar) return;
+        compareBar.hidden = compareItems.length === 0;
+        if (compareBarLabel) {
+            compareBarLabel.textContent = compareItems.length < 2
+                ? `${T.compare_btn || "Compare"} (1/3) — ${LANG === "kn" ? "ಮತ್ತೊಂದು ಆಯ್ಕೆಮಾಡಿ" : "Pick 1+ more"}`
+                : `${T.compare_btn || "Compare"} (${compareItems.length}/3)`;
+        }
+        if (openCompareBtn) openCompareBtn.disabled = compareItems.length < 2;
+        document.querySelectorAll(".compare-btn").forEach((b) => {
+            const active = compareItems.some((c) => String(c.id) === String(b.dataset.id));
+            b.classList.toggle("active", active);
+            const spans = b.querySelectorAll("span");
+            if (spans[1]) spans[1].textContent = active ? (T.compare_active || "Comparing") : (T.compare_btn || "Compare");
+        });
+    }
+
+    function renderCompareModal() {
+        if (!compareModal || !compareTableWrap || compareItems.length < 2) return;
+        const headers = compareItems.map((it) => `<th><a href="/product/${encodeURIComponent(it.slug)}">${esc(it.name)}</a></th>`).join("");
+        const row = (label, fn) => `<tr><th>${esc(label)}</th>${compareItems.map((it) => `<td>${fn(it)}</td>`).join("")}</tr>`;
+        compareTableWrap.innerHTML = `
+            <table class="admin-table">
+                <thead><tr><th>Feature</th>${headers}</tr></thead>
+                <tbody>
+                    ${row(T.metal_label || "Metal", (it) => esc(it.metal))}
+                    ${row(T.weight_label || "Weight", (it) => `${esc(it.weight)} g${it.net ? ` (Net ${esc(it.net)} g)` : ""}`)}
+                    ${row(T.making_label || "Making", (it) => fmtINR(it.making))}
+                    ${row("Availability", (it) => esc(it.stock))}
+                    ${row("HUID", (it) => esc(it.huid || "—"))}
+                    ${row(T.est_total_label || "Est. Total", (it) => `<strong>${fmtINR(it.price)}</strong>`)}
+                </tbody>
+            </table>
+            <p class="estimate-note" style="margin-top:0.6em;">${esc(T.estimate_disclaimer || "")}</p>`;
+        compareModal.hidden = false;
+    }
+
+    if (openCompareBtn) openCompareBtn.addEventListener("click", renderCompareModal);
+    if (clearCompareBtn) clearCompareBtn.addEventListener("click", () => { compareItems = []; updateCompareBar(); });
+    if (closeCompareBtn && compareModal) closeCompareBtn.addEventListener("click", () => { compareModal.hidden = true; });
+    if (compareModal) {
+        compareModal.addEventListener("click", (e) => {
+            if (e.target === compareModal) compareModal.hidden = true;
+        });
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape" && !compareModal.hidden) compareModal.hidden = true;
+        });
+    }
+
+    function bindCardTools() {
+        document.querySelectorAll(".wishlist-btn").forEach((btn) => {
+            if (btn.dataset.wishBound === "1") return;
+            btn.dataset.wishBound = "1";
+            btn.addEventListener("click", async () => {
+                const pid = Number(btn.dataset.id);
+                const res = await fetch("/api/wishlist/toggle", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ product_id: pid }),
+                });
+                if (res.status === 401) {
+                    window.location.href = "/login?next=" + encodeURIComponent(window.location.pathname + window.location.hash);
+                    return;
+                }
+                if (!res.ok) return;
+                const d = await res.json();
+                document.querySelectorAll(`.wishlist-btn[data-id="${pid}"]`).forEach((b) => {
+                    b.classList.toggle("active", d.saved);
+                    b.setAttribute("aria-pressed", d.saved ? "true" : "false");
+                    const spans = b.querySelectorAll("span");
+                    if (spans.length >= 2) {
+                        spans[0].textContent = d.saved ? "♥" : "♡";
+                        spans[1].textContent = d.saved ? (T.wish_saved || "Saved") : (T.wish_save || "Save");
+                    } else if (window.location.pathname === "/account" && !d.saved) {
+                        b.closest("tr")?.remove();
+                    }
+                });
+            });
+        });
+
+        document.querySelectorAll(".compare-btn").forEach((btn) => {
+            if (btn.dataset.cmpBound === "1") return;
+            btn.dataset.cmpBound = "1";
+            btn.addEventListener("click", () => {
+                const pid = String(btn.dataset.id);
+                const idx = compareItems.findIndex((c) => String(c.id) === pid);
+                if (idx >= 0) {
+                    compareItems.splice(idx, 1);
+                } else {
+                    if (compareItems.length >= 3) compareItems.shift();
+                    compareItems.push({
+                        id: pid,
+                        slug: btn.dataset.slug || "",
+                        name: btn.dataset.name || "",
+                        metal: btn.dataset.metal || "",
+                        weight: btn.dataset.weight || "",
+                        net: btn.dataset.net || "",
+                        making: btn.dataset.making || "0",
+                        stock: btn.dataset.stock || "",
+                        huid: btn.dataset.huid || "",
+                        price: btn.dataset.price || "0",
+                    });
+                }
+                updateCompareBar();
+            });
+        });
+    }
+    bindCardTools();
+
+    const calcForm = document.getElementById("calc-form");
+    if (calcForm) {
+        let calcTimer = null;
+        async function refreshCalculator() {
+            const weightVal = parseFloat(document.getElementById("calc-weight")?.value || "0");
+            if (!weightVal || weightVal <= 0) return;
+            const payload = {
+                metal: document.getElementById("calc-metal")?.value || "22K Gold",
+                weight_grams: weightVal,
+                wastage_pct: parseFloat(document.getElementById("calc-wastage")?.value || "0") || 0,
+                making_mode: document.getElementById("calc-making-mode")?.value || "per_gram",
+                making_value: parseFloat(document.getElementById("calc-making-val")?.value || "0") || 0,
+                include_gst: !!document.getElementById("calc-gst")?.checked,
+            };
+            const res = await fetch("/api/calculator/preview", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+            });
+            if (!res.ok) return;
+            const d = await res.json();
+            const est = d.estimate || {};
+            const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = fmtINR(v || 0); };
+            setTxt("calc-out-metal", est.estimated_metal_value);
+            setTxt("calc-out-wastage", est.estimated_wastage);
+            setTxt("calc-out-making", est.estimated_making);
+            setTxt("calc-out-gst", est.estimated_gst);
+            setTxt("calc-out-total", est.estimated_total);
+        }
+        calcForm.querySelectorAll("input, select").forEach((inp) => {
+            if (inp.type === "file") return;
+            inp.addEventListener("input", () => {
+                clearTimeout(calcTimer);
+                calcTimer = setTimeout(refreshCalculator, 180);
+            });
+            inp.addEventListener("change", refreshCalculator);
+        });
+        refreshCalculator();
+
+        calcForm.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const outBox = document.getElementById("calc-quote-result");
+            await runWithSubmitGuard(calcForm, outBox, async () => {
+                const upRes = await uploadPhotoFile(document.getElementById("quote-ref-file"), "reference");
+                const payload = {
+                    metal: document.getElementById("calc-metal").value,
+                    weight_grams: parseFloat(document.getElementById("calc-weight").value),
+                    wastage_pct: parseFloat(document.getElementById("calc-wastage").value || "0") || 0,
+                    making_mode: document.getElementById("calc-making-mode").value,
+                    making_value: parseFloat(document.getElementById("calc-making-val").value || "0") || 0,
+                    include_gst: !!document.getElementById("calc-gst").checked,
+                    notes: document.getElementById("quote-notes")?.value || "",
+                    reference_upload_id: upRes ? upRes.public_id : "",
+                };
+                const res = await fetch("/api/quotations", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload),
+                });
+                const d = await res.json();
+                if (res.status === 401) {
+                    window.location.href = "/login?next=/#gold-calculator";
+                    return;
+                }
+                if (!res.ok) {
+                    outBox.innerHTML = `<div class="alert-box">${esc(d.detail || "Quote request failed")}</div>`;
+                    return;
+                }
+                const q = d.quotation;
+                const refFile = document.getElementById("quote-ref-file");
+                if (refFile) refFile.value = "";
+                const noteEl = document.getElementById("quote-notes");
+                if (noteEl) noteEl.value = "";
+                outBox.innerHTML = `
+                    <div class="alert-box alert-success">
+                        <strong>${LANG === "kn" ? "ದರಪಟ್ಟಿ ವಿನಂತಿ ಕಳುಹಿಸಲಾಗಿದೆ!" : "Shop Quote Requested!"}</strong><br>
+                        Quote ID: <strong>${esc(q.quote_code)}</strong> • ${esc(T.est_total_label)} ${fmtINR(q.estimated_total)}
+                        <div style="margin-top:0.6em; display:flex; gap:0.7em; flex-wrap:wrap;">
+                            <a class="button-solid" style="margin:0;" href="${esc(d.seller_wa_url || "https://wa.me/919980084378")}" target="_blank" rel="noopener">WhatsApp Seller</a>
+                            <a class="button-outline-red" href="/account#my-quotations">My Account Quotations</a>
+                        </div>
+                    </div>`;
+            });
+        });
+    }
+
+    document.querySelectorAll(".admin-photo-upload-btn").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+            const form = btn.closest("form");
+            const fileEl = form ? form.querySelector(".admin-photo-file") : null;
+            const urlEl = form ? form.querySelector(".prod-img-url") : null;
+            if (!fileEl || !fileEl.files || !fileEl.files[0]) return;
+            const origText = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = "Uploading...";
+            try {
+                const upRes = await uploadPhotoFile(fileEl, "product");
+                if (urlEl && upRes && upRes.url) {
+                    urlEl.value = upRes.url;
+                    btn.textContent = "Uploaded!";
+                    setTimeout(() => { btn.textContent = origText; }, 1600);
+                }
+            } catch (err) {
+                btn.textContent = origText;
+                alert(err.message || "Photo upload failed");
+            } finally {
+                btn.disabled = false;
+            }
+        });
+    });
 })();

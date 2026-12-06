@@ -139,7 +139,12 @@
                         {% for r in repairs %}
                         <tr>
                             <td><a class="track-code-link" href="/track?q={{ r.request_code }}">{{ r.request_code }} ↗</a></td>
-                            <td>{{ r.request_type|title }} — {{ r.ornament_type }}</td>
+                            <td>
+                                {{ r.request_type|title }} — {{ r.ornament_type }}
+                                {% if r.reference_upload_id %}
+                                <br><a class="auth-link" href="/api/uploads/{{ r.reference_upload_id }}" target="_blank" rel="noopener">View Photo ↗</a>
+                                {% endif %}
+                            </td>
                             <td>{{ r.metal }}{% if r.approx_weight %} ({{ r.approx_weight }}g){% endif %}</td>
                             <td><span class="status-badge">{{ t.status_labels.get(r.status, r.status) }}</span></td>
                             <td>{{ r.created_at }}</td>
@@ -150,6 +155,81 @@
             </div>
             {% else %}
             <p style="font-size:0.8em; opacity:0.8; margin-top:0.6em;">{{ 'No repair or custom requests yet.' if lang == 'en' else 'ಇನ್ನೂ ಯಾವುದೇ ರಿಪೇರಿ ಅಥವಾ ಕಸ್ಟಮ್ ವಿನಂತಿಗಳಿಲ್ಲ.' }}</p>
+            {% endif %}
+        </div>
+
+        <div class="panel-box" id="my-quotations">
+            <h3>{{ t.quote_title }} ({{ quotations | length }})</h3>
+            {% if quotations %}
+            <div class="table-scroll">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>{{ t.ux_col_code }}</th>
+                            <th>{{ t.ux_col_metal }}</th>
+                            <th>{{ t.est_total_label }}</th>
+                            <th>{{ 'Shop Confirmed Quote' if lang == 'en' else 'ಅಂಗಡಿ ದೃಢೀಕೃತ ದರಪಟ್ಟಿ' }}</th>
+                            <th>{{ t.ux_col_status }}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for q in quotations %}
+                        <tr>
+                            <td>
+                                <strong>{{ q.quote_code }}</strong><br><small>{{ q.created_at }}</small>
+                                {% if q.reference_upload_id %}<br><a class="auth-link" href="/api/uploads/{{ q.reference_upload_id }}" target="_blank" rel="noopener">Photo ↗</a>{% endif %}
+                            </td>
+                            <td>{{ q.metal }} • {{ q.weight_grams }}g{% if q.notes %}<br><small>{{ q.notes }}</small>{% endif %}</td>
+                            <td>₹{{ "{:,.0f}".format(q.estimated_total or 0) }}</td>
+                            <td>
+                                {% if q.shop_quoted_total %}
+                                <strong>₹{{ "{:,.0f}".format(q.shop_quoted_total) }}</strong>
+                                {% if q.shop_note %}<br><small>{{ q.shop_note }}</small>{% endif %}
+                                {% else %}
+                                <small>{{ 'Awaiting shop review' if lang == 'en' else 'ಅಂಗಡಿ ಪರಿಶೀಲನೆ ಬಾಕಿ ಇದೆ' }}</small>
+                                {% endif %}
+                            </td>
+                            <td>
+                                <span class="status-badge">{{ q.status|title }}</span>
+                                {% if q.status == 'quoted' %}
+                                <form method="post" action="/account/quotations/{{ q.id }}/respond" style="margin-top:0.4em; display:flex; gap:0.4em; flex-wrap:wrap;">
+                                    <button type="submit" name="decision" value="approved" class="button-solid" style="padding:0.25em 0.6em; font-size:0.72em; margin:0;">{{ 'Approve' if lang == 'en' else 'ಒಪ್ಪಿಕೊಳ್ಳಿ' }}</button>
+                                    <button type="submit" name="decision" value="declined" class="button-outline-red" style="padding:0.25em 0.6em; font-size:0.72em;">{{ 'Decline' if lang == 'en' else 'ನಿರಾಕರಿಸಿ' }}</button>
+                                </form>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p style="font-size:0.8em; opacity:0.8; margin-top:0.6em;">{{ 'Use the Gold & Silver Calculator to request a shop quote.' if lang == 'en' else 'ಅಂಗಡಿ ದರಪಟ್ಟಿ ಪಡೆಯಲು ಚಿನ್ನ ಮತ್ತು ಬೆಳ್ಳಿ ಕ್ಯಾಲ್ಕುಲೇಟರ್ ಬಳಸಿ.' }}</p>
+            {% endif %}
+        </div>
+
+        <div class="panel-box" id="my-wishlist">
+            <h3>{{ t.wish_title }} ({{ wishlist_products | length }})</h3>
+            {% if wishlist_products %}
+            <div class="table-scroll">
+                <table class="admin-table">
+                    <thead>
+                        <tr><th>Ornament</th><th>Metal / Weight</th><th>{{ t.est_total_label }}</th><th>Action</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for wp in wishlist_products %}
+                        <tr>
+                            <td><a class="track-code-link" href="/product/{{ wp.slug }}">{{ wp.name_kn if lang == 'kn' else wp.name_en }} ↗</a></td>
+                            <td>{{ wp.metal }} • {{ wp.weight_grams }}g</td>
+                            <td>₹{{ wp.estimated_total | inr }}</td>
+                            <td><button type="button" class="button-outline-red wishlist-btn active" data-id="{{ wp.id }}" style="padding:0.25em 0.6em; font-size:0.74em;">{{ 'Remove' if lang == 'en' else 'ತೆಗೆದುಹಾಕಿ' }}</button></td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p style="font-size:0.8em; opacity:0.8; margin-top:0.6em;">{{ 'No saved ornaments yet.' if lang == 'en' else 'ಇನ್ನೂ ಯಾವುದೇ ಆಭರಣಗಳನ್ನು ಉಳಿಸಲಾಗಿಲ್ಲ.' }}</p>
             {% endif %}
         </div>
     </div>

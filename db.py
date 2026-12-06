@@ -365,6 +365,92 @@ def _ensure_sprint2_schema(conn, cur) -> None:
     conn.commit()
 
 
+ALLOWED_QUOTE_STATUSES = {"requested", "quoted", "approved", "declined"}
+
+
+def _ensure_sprint3_schema(conn, cur) -> None:
+    """Create Sprint 3 uploads, quotations, and wishlist tables once."""
+    cur.execute("SELECT value FROM settings WHERE key = 'schema_sprint3_v1'")
+    row = cur.fetchone()
+    if row and row[0] == "1":
+        return
+
+    id_col = "SERIAL PRIMARY KEY" if IS_POSTGRES else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    statements = [
+        f"""
+        CREATE TABLE IF NOT EXISTS uploads (
+            id {id_col},
+            public_id TEXT UNIQUE NOT NULL,
+            purpose TEXT NOT NULL DEFAULT 'reference',
+            owner_user_id INTEGER,
+            mime_type TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            sha256 TEXT NOT NULL,
+            data_b64 TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS quotations (
+            id {id_col},
+            quote_code TEXT UNIQUE NOT NULL,
+            user_id INTEGER NOT NULL,
+            customer_name TEXT NOT NULL,
+            phone TEXT NOT NULL,
+            metal TEXT NOT NULL,
+            weight_grams REAL NOT NULL,
+            wastage_pct REAL NOT NULL DEFAULT 0,
+            making_mode TEXT NOT NULL DEFAULT 'per_gram',
+            making_value REAL NOT NULL DEFAULT 0,
+            include_gst INTEGER NOT NULL DEFAULT 1,
+            estimated_metal_value REAL NOT NULL,
+            estimated_wastage REAL NOT NULL DEFAULT 0,
+            estimated_making REAL NOT NULL,
+            estimated_gst REAL NOT NULL DEFAULT 0,
+            estimated_total REAL NOT NULL,
+            rate_snapshot_22k REAL NOT NULL,
+            rate_snapshot_silver REAL NOT NULL,
+            notes TEXT NOT NULL DEFAULT '',
+            reference_upload_id TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'requested',
+            shop_quoted_total REAL,
+            shop_note TEXT NOT NULL DEFAULT '',
+            quoted_by TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS wishlist (
+            id {id_col},
+            user_id INTEGER NOT NULL,
+            product_id INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE(user_id, product_id)
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_uploads_public_id ON uploads (public_id)",
+        "CREATE INDEX IF NOT EXISTS idx_quotations_user_id ON quotations (user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_wishlist_user_id ON wishlist (user_id)",
+    ]
+    for stmt in statements:
+        cur.execute(stmt)
+
+    if IS_POSTGRES:
+        cur.execute("ALTER TABLE custom_repairs ADD COLUMN IF NOT EXISTS reference_upload_id TEXT NOT NULL DEFAULT ''")
+    else:
+        existing_cr = {r[1] for r in cur.execute("PRAGMA table_info(custom_repairs)").fetchall()}
+        if "reference_upload_id" not in existing_cr:
+            cur.execute("ALTER TABLE custom_repairs ADD COLUMN reference_upload_id TEXT NOT NULL DEFAULT ''")
+
+    cur.execute("SELECT COUNT(*) FROM settings WHERE key = 'schema_sprint3_v1'")
+    if cur.fetchone()[0]:
+        cur.execute("UPDATE settings SET value = '1' WHERE key = 'schema_sprint3_v1'")
+    else:
+        cur.execute("INSERT INTO settings (key, value) VALUES ('schema_sprint3_v1', '1')")
+    conn.commit()
+
+
 def _ensure_product_columns(conn, cur) -> None:
     """Safely migrate existing SQLite / PostgreSQL databases with Sprint 1 product fields."""
     cur.execute("SELECT value FROM settings WHERE key = 'schema_product_cols_v1'")
@@ -437,6 +523,7 @@ def _init_db_locked() -> None:
             _ensure_indexes(conn, cur)
             _ensure_product_columns(conn, cur)
             _ensure_sprint2_schema(conn, cur)
+            _ensure_sprint3_schema(conn, cur)
             conn.close()
             return
     except Exception:
@@ -599,6 +686,7 @@ def _init_db_locked() -> None:
     _ensure_indexes(conn, cur)
     _ensure_product_columns(conn, cur)
     _ensure_sprint2_schema(conn, cur)
+    _ensure_sprint3_schema(conn, cur)
 
     # Seed initial rates if missing
     cur.execute("SELECT COUNT(*) FROM rates WHERE id = 1")
@@ -1293,6 +1381,308 @@ def verify_totp(secret_b32: str, code: str, window: int = 1) -> bool:
     return False
 
 
+def calculate_quote_estimate(
+    metal: str,
+    weight_grams: float,
+    *,
+    wastage_pct: float = 0.0,
+    making_mode: str = "per_gram",
+    making_value: float = 0.0,
+    include_gst: bool = True,
+    rates: Optional[dict] = None,
+) -> dict:
+    """Calculate gold/silver quotation breakdown using exact Decimal arithmetic."""
+    rates = rates or get_rates()
+    w = Decimal(str(weight_grams))
+    if w <= 0 or w > Decimal("5000"):
+        raise ValueError("Weight must be between 0.01g and 5000g")
+    wastage_d = Decimal(str(wastage_pct or 0))
+    if wastage_d < 0 or wastage_d > Decimal("50"):
+        raise ValueError("Wastage % must be between 0 and 50")
+    mv = Decimal(str(making_value or 0))
+    if mv < 0 or mv > Decimal("500000"):
+        raise ValueError("Making charge must be non-negative")
+    mode = making_mode if making_mode in ("per_gram", "percent", "flat") else "per_gram"
+    if mode == "percent" and mv > Decimal("100"):
+        raise ValueError("Making percentage cannot exceed 100%")
+
+    metal_str = str(metal or "22K Gold")
+    if "24K" in metal_str:
+        rate_per_gram = Decimal(str(rates["gold_24k_10g"])) / Decimal("10")
+    elif "18K" in metal_str:
+        rate_per_gram = Decimal(str(rates["gold_18k_10g"])) / Decimal("10")
+    elif "Silver" in metal_str:
+        rate_per_gram = Decimal(str(rates["silver_1kg"])) / Decimal("1000")
+    else:
+        rate_per_gram = Decimal(str(rates["gold_22k_10g"])) / Decimal("10")
+
+    metal_amt = w * rate_per_gram
+    wastage_amt = metal_amt * (wastage_d / Decimal("100"))
+    if mode == "percent":
+        making_amt = metal_amt * (mv / Decimal("100"))
+    elif mode == "flat":
+        making_amt = mv
+    else:
+        making_amt = w * mv
+
+    metal_r = int(metal_amt.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    wastage_r = int(wastage_amt.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    making_r = int(making_amt.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    subtotal_d = Decimal(metal_r + wastage_r + making_r)
+    gst_r = int((subtotal_d * Decimal("0.03")).quantize(Decimal("1"), rounding=ROUND_HALF_UP)) if include_gst else 0
+    total_r = metal_r + wastage_r + making_r + gst_r
+    return {
+        "metal": metal_str,
+        "weight_grams": float(w),
+        "rate_per_gram": float(rate_per_gram.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
+        "estimated_metal_value": metal_r,
+        "estimated_wastage": wastage_r,
+        "estimated_making": making_r,
+        "estimated_gst": gst_r,
+        "estimated_total": total_r,
+        "rate_snapshot_22k": float(rates["gold_22k_10g"]),
+        "rate_snapshot_silver": round(float(rates["silver_1kg"]) / 1000.0, 2),
+        "rate_source": rates.get("source", ""),
+        "rate_updated_at": rates.get("updated_at", ""),
+    }
+
+
+def save_upload(purpose: str, owner_user_id: Optional[int], mime_type: str, clean_bytes: bytes) -> dict:
+    init_db()
+    clean_purpose = "product" if purpose == "product" else "reference"
+    public_id = _secrets.token_urlsafe(16)
+    sha256_hex = _hashlib.sha256(clean_bytes).hexdigest()
+    data_b64 = base64.b64encode(clean_bytes).decode("ascii")
+    ts = now_str()
+    conn = get_conn()
+    try:
+        conn.execute(
+            """
+            INSERT INTO uploads (public_id, purpose, owner_user_id, mime_type, size_bytes, sha256, data_b64, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (public_id, clean_purpose, owner_user_id, mime_type, len(clean_bytes), sha256_hex, data_b64, ts),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return {
+        "public_id": public_id,
+        "purpose": clean_purpose,
+        "mime_type": mime_type,
+        "size_bytes": len(clean_bytes),
+        "url": f"/api/uploads/{public_id}",
+    }
+
+
+def get_upload(public_id: str) -> Optional[dict]:
+    clean_id = (public_id or "").strip()
+    if not clean_id or len(clean_id) > 64:
+        return None
+    init_db()
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT * FROM uploads WHERE public_id = ?", (clean_id,)).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def create_quotation(
+    *,
+    user_id: int,
+    customer_name: str,
+    phone: str,
+    metal: str,
+    weight_grams: float,
+    wastage_pct: float = 0.0,
+    making_mode: str = "per_gram",
+    making_value: float = 0.0,
+    include_gst: bool = True,
+    notes: str = "",
+    reference_upload_id: str = "",
+) -> dict:
+    init_db()
+    calc = calculate_quote_estimate(
+        metal,
+        weight_grams,
+        wastage_pct=wastage_pct,
+        making_mode=making_mode,
+        making_value=making_value,
+        include_gst=include_gst,
+    )
+    ts = now_str()
+    for attempt in range(6):
+        quote_code = (
+            next_code("KQ", "quotations", "quote_code", offset=attempt)
+            if attempt < 5
+            else f"KQ-{int(time.time()) % 100000}-{_secrets.token_hex(2).upper()}"
+        )
+        conn = get_conn()
+        try:
+            conn.execute(
+                """
+                INSERT INTO quotations (
+                    quote_code, user_id, customer_name, phone, metal, weight_grams, wastage_pct,
+                    making_mode, making_value, include_gst, estimated_metal_value, estimated_wastage,
+                    estimated_making, estimated_gst, estimated_total, rate_snapshot_22k, rate_snapshot_silver,
+                    notes, reference_upload_id, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'requested', ?, ?)
+                """,
+                (
+                    quote_code,
+                    int(user_id),
+                    customer_name.strip()[:120],
+                    phone.strip()[:25],
+                    calc["metal"],
+                    calc["weight_grams"],
+                    float(wastage_pct or 0),
+                    making_mode if making_mode in ("per_gram", "percent", "flat") else "per_gram",
+                    float(making_value or 0),
+                    1 if include_gst else 0,
+                    calc["estimated_metal_value"],
+                    calc["estimated_wastage"],
+                    calc["estimated_making"],
+                    calc["estimated_gst"],
+                    calc["estimated_total"],
+                    calc["rate_snapshot_22k"],
+                    calc["rate_snapshot_silver"],
+                    (notes or "").strip()[:500],
+                    (reference_upload_id or "").strip()[:64],
+                    ts,
+                    ts,
+                ),
+            )
+            conn.commit()
+            row = conn.execute("SELECT * FROM quotations WHERE quote_code = ?", (quote_code,)).fetchone()
+            return dict(row)
+        except Exception as exc:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            msg = str(exc).lower()
+            if ("unique" in msg or "duplicate" in msg) and attempt < 5:
+                continue
+            raise
+        finally:
+            conn.close()
+
+
+def list_quotations_for_user(user_id: int) -> list[dict]:
+    init_db()
+    conn = get_conn()
+    try:
+        return [
+            dict(r)
+            for r in conn.execute("SELECT * FROM quotations WHERE user_id = ? ORDER BY id DESC LIMIT 50", (int(user_id),)).fetchall()
+        ]
+    finally:
+        conn.close()
+
+
+def list_admin_quotations(q: str = "", status: str = "", limit: int = 100) -> list[dict]:
+    return _list_filtered_records("quotations", "quote_code", q=q, status=status, limit=limit)
+
+
+def admin_submit_quote(quote_id: int, shop_quoted_total: float, shop_note: str, actor: str) -> tuple[bool, Optional[dict], str]:
+    init_db()
+    if shop_quoted_total <= 0:
+        return False, None, "Confirmed shop quote must be positive"
+    conn = get_conn()
+    ts = now_str()
+    try:
+        row = conn.execute("SELECT * FROM quotations WHERE id = ?", (int(quote_id),)).fetchone()
+        if not row:
+            return False, None, "Quotation not found"
+        if row["status"] in ("approved", "declined"):
+            return False, None, f"Cannot modify quotation in {row['status']} state"
+        conn.execute(
+            """
+            UPDATE quotations
+            SET shop_quoted_total = ?, shop_note = ?, quoted_by = ?, status = 'quoted', updated_at = ?
+            WHERE id = ?
+            """,
+            (float(shop_quoted_total), (shop_note or "").strip()[:400], (actor or "owner")[:80], ts, int(quote_id)),
+        )
+        updated = dict(conn.execute("SELECT * FROM quotations WHERE id = ?", (int(quote_id),)).fetchone())
+        conn.commit()
+        return True, updated, ""
+    finally:
+        conn.close()
+
+
+def buyer_respond_quote(quote_id: int, user_id: int, decision: str) -> tuple[bool, Optional[dict], str]:
+    init_db()
+    clean_dec = (decision or "").strip().lower()
+    if clean_dec not in ("approved", "declined"):
+        return False, None, "Invalid decision"
+    conn = get_conn()
+    ts = now_str()
+    try:
+        row = conn.execute("SELECT * FROM quotations WHERE id = ? AND user_id = ?", (int(quote_id), int(user_id))).fetchone()
+        if not row:
+            return False, None, "Quotation not found"
+        if row["status"] != "quoted":
+            return False, None, "Only shop-quoted requests can be approved or declined"
+        conn.execute(
+            "UPDATE quotations SET status = ?, updated_at = ? WHERE id = ?",
+            (clean_dec, ts, int(quote_id)),
+        )
+        updated = dict(conn.execute("SELECT * FROM quotations WHERE id = ?", (int(quote_id),)).fetchone())
+        conn.commit()
+        return True, updated, ""
+    finally:
+        conn.close()
+
+
+def toggle_wishlist(user_id: int, product_id: int) -> tuple[bool, list[int]]:
+    init_db()
+    conn = get_conn()
+    try:
+        existing = conn.execute(
+            "SELECT id FROM wishlist WHERE user_id = ? AND product_id = ?",
+            (int(user_id), int(product_id)),
+        ).fetchone()
+        if existing:
+            conn.execute("DELETE FROM wishlist WHERE id = ?", (int(existing["id"]),))
+            saved = False
+        else:
+            conn.execute(
+                "INSERT INTO wishlist (user_id, product_id, created_at) VALUES (?, ?, ?)",
+                (int(user_id), int(product_id), now_str()),
+            )
+            saved = True
+        conn.commit()
+        ids = [
+            int(r["product_id"])
+            for r in conn.execute("SELECT product_id FROM wishlist WHERE user_id = ? ORDER BY id DESC", (int(user_id),)).fetchall()
+        ]
+        return saved, ids
+    finally:
+        conn.close()
+
+
+def list_wishlist_product_ids(user_id: int) -> list[int]:
+    init_db()
+    conn = get_conn()
+    try:
+        return [
+            int(r["product_id"])
+            for r in conn.execute("SELECT product_id FROM wishlist WHERE user_id = ? ORDER BY id DESC", (int(user_id),)).fetchall()
+        ]
+    finally:
+        conn.close()
+
+
+def list_wishlist_products(user_id: int) -> list[dict]:
+    ids = list_wishlist_product_ids(user_id)
+    if not ids:
+        return []
+    prods = {p["id"]: p for p in list_products()}
+    return [prods[pid] for pid in ids if pid in prods]
+
+
 def next_code(prefix: str, table: str, col: str, offset: int = 0) -> str:
     conn = get_conn()
     try:
@@ -1405,6 +1795,7 @@ def create_custom_repair(
     approx_weight: str,
     payment_mode: str,
     description: str,
+    reference_upload_id: str = "",
 ) -> dict:
     ts = now_str()
     for attempt in range(6):
@@ -1419,8 +1810,9 @@ def create_custom_repair(
                 """
                 INSERT INTO custom_repairs (
                     request_code, request_type, customer_name, phone, village_address,
-                    ornament_type, metal, approx_weight, payment_mode, description, status, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                    ornament_type, metal, approx_weight, payment_mode, description,
+                    reference_upload_id, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
                 """,
                 (
                     req_code,
@@ -1433,6 +1825,7 @@ def create_custom_repair(
                     approx_weight.strip()[:40],
                     payment_mode,
                     description.strip()[:600],
+                    (reference_upload_id or "").strip()[:64],
                     ts,
                 ),
             )

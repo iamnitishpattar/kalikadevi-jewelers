@@ -682,6 +682,16 @@ def _login_owner_pin(client, pin="9980", totp_code=""):
     )
 
 
+def _login_buyer(client, identifier: str, password: str, ip: str = "198.51.100.1"):
+    client.cookies.clear()
+    return client.post(
+        "/login",
+        data={"identifier": identifier, "password": password},
+        headers={"cf-connecting-ip": ip},
+        follow_redirects=False,
+    )
+
+
 def test_admin_product_edit_and_soft_archive(client):
     r_login = _login_owner_pin(client)
     assert r_login.status_code == 303
@@ -923,3 +933,172 @@ def test_admin_staff_roles_permissions_and_totp_2fa(client):
         db.set_setting("owner_totp_pending", "")
         db.set_user_role_by_identifier("9845001122", "buyer")
         client.cookies.clear()
+
+
+def test_calculator_preview_and_quotation_workflow(client):
+    r_prev = client.post(
+        "/api/calculator/preview",
+        json={
+            "metal": "22K Gold",
+            "weight_grams": 10.0,
+            "wastage_pct": 2.0,
+            "making_mode": "per_gram",
+            "making_value": 500,
+            "include_gst": True,
+        },
+    )
+    assert r_prev.status_code == 200
+    est = r_prev.json()["estimate"]
+    assert est["estimated_making"] == 5000
+    assert (
+        est["estimated_metal_value"] + est["estimated_wastage"] + est["estimated_making"] + est["estimated_gst"]
+        == est["estimated_total"]
+    )
+
+    # Buyer A requests a quotation; Buyer B created for authorization check
+    u_a, err_a = db.create_user("Quote Buyer A", "9845112233", "quotea@example.com", "Kokatnur", "QuotePass#1")
+    u_b, err_b = db.create_user("Quote Buyer B", "9845112244", "quoteb@example.com", "Sindagi", "QuotePass#2")
+    assert err_a is None and err_b is None
+
+    assert _login_buyer(client, "9845112233", "QuotePass#1", ip="198.51.100.11").status_code == 303
+    r_q = client.post(
+        "/api/quotations",
+        json={
+            "metal": "22K Gold",
+            "weight_grams": 10.0,
+            "wastage_pct": 0.0,
+            "making_mode": "per_gram",
+            "making_value": 500,
+            "include_gst": True,
+            "notes": "Traditional Vati finish",
+        },
+    )
+    assert r_q.status_code == 201
+    q = r_q.json()["quotation"]
+    assert q["quote_code"].startswith("KQ-")
+    qid = q["id"]
+
+    # Owner submits confirmed shop quote
+    assert _login_owner_pin(client).status_code == 303
+    r_send = client.post(
+        f"/admin/quotations/{qid}/quote",
+        data={"shop_quoted_total": "125000", "shop_note": "Confirmed 7-day crafting"},
+        follow_redirects=False,
+    )
+    assert r_send.status_code == 303
+
+    # Buyer B cannot respond to Buyer A's quotation
+    assert _login_buyer(client, "9845112244", "QuotePass#2", ip="198.51.100.12").status_code == 303
+    assert client.post(f"/account/quotations/{qid}/respond", data={"decision": "approved"}, follow_redirects=False).status_code == 400
+
+    # Buyer A approves shop quote and sees it in /account
+    assert _login_buyer(client, "9845112233", "QuotePass#1", ip="198.51.100.13").status_code == 303
+    r_acc_resp = client.post(f"/account/quotations/{qid}/respond", data={"decision": "approved"}, follow_redirects=False)
+    assert r_acc_resp.status_code == 303
+    r_acc = client.get("/account")
+    assert r_acc.status_code == 200
+    assert q["quote_code"] in r_acc.text
+    assert "Approved" in r_acc.text
+    client.cookies.clear()
+
+
+def test_secure_image_upload_exif_strip_and_access_control(client):
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (60, 40), (210, 175, 45)).save(buf, "JPEG", exif=b"Exif\x00\x00SECRET_GPS_COORD")
+    jpeg_bytes = buf.getvalue()
+
+    # Unauthenticated uploads rejected
+    client.cookies.clear()
+    assert client.post("/api/uploads", files={"file": ("ref.jpg", jpeg_bytes, "image/jpeg")}, data={"purpose": "reference"}).status_code == 401
+
+    # Login Buyer A (or create if needed)
+    db.create_user("Upload Buyer A", "9845223344", "upa@example.com", "Kokatnur", "UpPass#1")
+    db.create_user("Upload Buyer B", "9845223355", "upb@example.com", "Sindagi", "UpPass#2")
+    assert _login_buyer(client, "9845223344", "UpPass#1", ip="198.51.100.21").status_code == 303
+
+    # SVG / XSS payload rejected
+    r_svg = client.post(
+        "/api/uploads",
+        files={"file": ("evil.svg", b"<svg onload='alert(1)'></svg>", "image/svg+xml")},
+        data={"purpose": "reference"},
+    )
+    assert r_svg.status_code == 400
+
+    # Valid JPEG sanitized to WebP without EXIF, restricted to owner + admin
+    r_up = client.post(
+        "/api/uploads",
+        files={"file": ("design.jpg", jpeg_bytes, "image/jpeg")},
+        data={"purpose": "reference"},
+    )
+    assert r_up.status_code == 201
+    up = r_up.json()
+    up_url = up["url"]
+    up_id = up["public_id"]
+
+    r_own = client.get(up_url)
+    assert r_own.status_code == 200
+    assert r_own.headers.get("content-type") == "image/webp"
+    assert "no-store" in r_own.headers.get("cache-control", "")
+    assert b"SECRET_GPS_COORD" not in r_own.content
+
+    # Buyer B blocked from viewing Buyer A photo OR binding it to repair request
+    client.cookies.clear()
+    assert client.get(up_url).status_code == 403
+    assert _login_buyer(client, "9845223355", "UpPass#2", ip="198.51.100.22").status_code == 303
+    assert client.get(up_url).status_code == 403
+    r_idor = client.post(
+        "/api/custom-repairs",
+        json={
+            "request_type": "custom_design",
+            "customer_name": "Attacker",
+            "phone": "9845223355",
+            "village_address": "Sindagi",
+            "ornament_type": "Ring",
+            "metal": "22K Gold",
+            "description": "Trying IDOR photo",
+            "reference_upload_id": up_id,
+        },
+    )
+    assert r_idor.status_code == 400
+
+    # Owner admin can view private customer photo AND upload public product photo
+    assert _login_owner_pin(client).status_code == 303
+    assert client.get(up_url).status_code == 200
+    r_prod_up = client.post(
+        "/api/uploads",
+        files={"file": ("shop.jpg", jpeg_bytes, "image/jpeg")},
+        data={"purpose": "product"},
+    )
+    assert r_prod_up.status_code == 201
+    prod_url = r_prod_up.json()["url"]
+    client.cookies.clear()
+    assert client.get(prod_url).status_code == 200
+
+
+def test_wishlist_toggle_and_compare_markup(client):
+    r_home = client.get("/")
+    assert r_home.status_code == 200
+    assert 'id="gold-calculator"' in r_home.text
+    assert 'id="compare-bar"' in r_home.text
+    assert 'class="card-tool-btn compare-btn"' in r_home.text
+
+    pid = db.list_products()[0]["id"]
+    client.cookies.clear()
+    assert client.post("/api/wishlist/toggle", json={"product_id": pid}).status_code == 401
+
+    db.create_user("Wish Buyer", "9845334455", "wish@example.com", "Kokatnur", "WishPass#1")
+    assert _login_buyer(client, "9845334455", "WishPass#1", ip="198.51.100.31").status_code == 303
+    assert 'id="req-ref-file"' in client.get("/").text
+
+    r_w1 = client.post("/api/wishlist/toggle", json={"product_id": pid})
+    assert r_w1.status_code == 200
+    assert r_w1.json()["saved"] is True
+    assert any(p["id"] == pid and p["in_wishlist"] is True for p in client.get("/api/products").json()["products"])
+    assert "My Saved Wishlist (1)" in client.get("/account").text
+
+    r_w2 = client.post("/api/wishlist/toggle", json={"product_id": pid})
+    assert r_w2.status_code == 200
+    assert r_w2.json()["saved"] is False
+    client.cookies.clear()

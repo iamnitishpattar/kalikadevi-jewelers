@@ -12,7 +12,7 @@ import urllib.request
 from pathlib import Path
 from typing import Optional
 
-from fastapi import BackgroundTasks, Body, Cookie, FastAPI, Form, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Body, Cookie, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -22,6 +22,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import db
 import infra
+import media_utils
 import whatsapp
 from translations import CATEGORIES, TRANSLATIONS
 
@@ -472,6 +473,25 @@ class CustomRepairIn(BaseModel):
     approx_weight: str = Field(default="", max_length=40)
     payment_mode: str = "pay_at_shop"
     description: str = Field(..., min_length=2, max_length=600)
+    reference_upload_id: str = Field(default="", max_length=64)
+
+
+class CalculatorPreviewIn(BaseModel):
+    metal: str = Field(default="22K Gold", max_length=40)
+    weight_grams: float = Field(..., gt=0, le=5000)
+    wastage_pct: float = Field(default=0.0, ge=0, le=50)
+    making_mode: str = Field(default="per_gram", max_length=20)
+    making_value: float = Field(default=0.0, ge=0, le=500000)
+    include_gst: bool = True
+
+
+class QuotationCreateIn(CalculatorPreviewIn):
+    notes: str = Field(default="", max_length=500)
+    reference_upload_id: str = Field(default="", max_length=64)
+
+
+class WishlistToggleIn(BaseModel):
+    product_id: int
 
 
 @app.get("/set-lang/{lang}")
@@ -488,7 +508,9 @@ def home_page(request: Request, kj_lang: Optional[str] = Cookie(default=None)):
     lang = get_lang(kj_lang)
     rates = db.get_rates()
     products = db.list_products(rates=rates)
-    is_logged_in = bool(getattr(request.state, "user", None))
+    current_user = getattr(request.state, "user", None)
+    is_logged_in = bool(current_user)
+    wishlist_ids = db.list_wishlist_product_ids(int(current_user["id"])) if current_user else []
     sp = whatsapp.seller_phone()
     for p in products:
         p["wa_order_url"] = (
@@ -505,6 +527,7 @@ def home_page(request: Request, kj_lang: Optional[str] = Cookie(default=None)):
             "categories": CATEGORIES,
             "rates": rates,
             "products": products,
+            "wishlist_ids": wishlist_ids,
             "seller_wa_chat": whatsapp.build_wa_link(
                 sp,
                 "ನಮಸ್ಕಾರ ಉಮೇಶ್ ಪತ್ತಾರ್, ನನಗೆ ಆಭರಣ ಆರ್ಡರ್ ಮಾಡಬೇಕು" if lang == "kn" else "Namaste Umesh Pattar, I want to order jewellery on WhatsApp",
@@ -521,7 +544,9 @@ def product_detail_page(request: Request, slug: str, kj_lang: Optional[str] = Co
     product = db.get_product_by_slug(slug, rates=rates)
     if not product:
         raise HTTPException(status_code=404, detail="Ornament not found")
-    is_logged_in = bool(getattr(request.state, "user", None))
+    current_user = getattr(request.state, "user", None)
+    is_logged_in = bool(current_user)
+    wishlist_ids = db.list_wishlist_product_ids(int(current_user["id"])) if current_user else []
     sp = whatsapp.seller_phone()
     product["wa_order_url"] = (
         whatsapp.build_direct_product_order_url(product, lang, seller_ph=sp)
@@ -539,6 +564,7 @@ def product_detail_page(request: Request, slug: str, kj_lang: Optional[str] = Co
             "categories": CATEGORIES,
             "rates": rates,
             "product": product,
+            "wishlist_ids": wishlist_ids,
             "page_title": f"{name} | {TRANSLATIONS[lang]['brand']}",
             "page_description": desc,
             "og_image": f"https://kalikadevigold.dpdns.org{product['image_url']}",
@@ -628,6 +654,8 @@ def admin_page(
     order_status: str = "all",
     repair_q: str = "",
     repair_status: str = "all",
+    quote_q: str = "",
+    quote_status: str = "all",
     show_archived: str = "0",
     msg: str = "",
     err: str = "",
@@ -639,6 +667,7 @@ def admin_page(
     authed = admin_sess is not None
     orders = []
     repairs = []
+    quotations = []
     products = []
     wa_logs = []
     email_logs = []
@@ -659,6 +688,7 @@ def admin_page(
         for r in repairs:
             r_msg = whatsapp.format_status_update_message(r["request_code"], r["customer_name"], r["status"], lang)
             r["wa_buyer_url"] = whatsapp.build_wa_link(r["phone"], r_msg)
+        quotations = db.list_admin_quotations(q=quote_q, status=quote_status)
         products = db.list_products(include_archived=True)
         if show_archived != "1":
             products = [p for p in products if not p.get("is_archived")]
@@ -699,6 +729,7 @@ def admin_page(
         "totp_pending": "Authenticator key generated — enter a 6-digit code below to activate 2FA.",
         "totp_enabled": "Owner 2FA Authenticator enabled.",
         "totp_disabled": "Owner 2FA disabled.",
+        "quote_sent": "Confirmed shop quote sent to buyer account.",
     }
     return templates.TemplateResponse(
         request,
@@ -714,11 +745,14 @@ def admin_page(
             "flash_msg": flash_msgs.get(msg),
             "orders": orders,
             "repairs": repairs,
+            "quotations": quotations,
             "products": products,
             "order_q": order_q,
             "order_status": order_status,
             "repair_q": repair_q,
             "repair_status": repair_status,
+            "quote_q": quote_q,
+            "quote_status": quote_status,
             "show_archived": show_archived,
             "allowed_transitions": db.ALLOWED_TRANSITIONS,
             "rate_history": rate_history,
@@ -904,7 +938,9 @@ def _validate_product_fields(
         if parsed_net <= 0 or parsed_net > weight_grams:
             raise HTTPException(status_code=400, detail="Net weight must be > 0 and <= gross weight")
         net_wt = parsed_net
-    if weight_grams <= 0 or making_charge < 0 or not image_url.startswith("/static/images/"):
+    if weight_grams <= 0 or making_charge < 0 or not (
+        image_url.startswith("/static/images/") or image_url.startswith("/api/uploads/")
+    ):
         raise HTTPException(status_code=400, detail="Invalid ornament fields")
     return {
         "category": category.strip()[:40],
@@ -1408,14 +1444,17 @@ def api_products(
         sort=clean_sort,
     )
     is_logged_in = bool(getattr(request.state, "user", None))
+    current_user = getattr(request.state, "user", None)
+    wish_ids = set(db.list_wishlist_product_ids(int(current_user["id"]))) if current_user else set()
     sp = whatsapp.seller_phone()
     for p in prods:
+        p["in_wishlist"] = p["id"] in wish_ids
         p["wa_order_url"] = (
             whatsapp.build_direct_product_order_url(p, "kn" if lang == "kn" else "en", seller_ph=sp)
             if is_logged_in
             else f"/login?next=/product/{urllib.parse.quote(p['slug'])}"
         )
-    return {"products": prods, "is_logged_in": is_logged_in}
+    return {"products": prods, "is_logged_in": is_logged_in, "wishlist_ids": list(wish_ids)}
 
 
 @app.post("/api/orders")
@@ -1473,6 +1512,191 @@ def api_create_order(payload: OrderCreateIn, request: Request, background_tasks:
         raise HTTPException(status_code=400, detail=str(e))
 
 
+def _validate_reference_upload(upload_id: str, user_id: int) -> str:
+    clean_id = (upload_id or "").strip()[:64]
+    if not clean_id:
+        return ""
+    up = db.get_upload(clean_id)
+    if not up or up.get("owner_user_id") != user_id:
+        raise HTTPException(status_code=400, detail="Invalid or unauthorized reference photo")
+    return clean_id
+
+
+@app.post("/api/uploads")
+async def api_upload_image(
+    request: Request,
+    file: UploadFile = File(...),
+    purpose: str = Form("reference"),
+    kj_admin: Optional[str] = Cookie(default=None),
+):
+    _verify_same_origin(request)
+    clean_purpose = "product" if purpose == "product" else "reference"
+    owner_user_id = None
+    if clean_purpose == "product":
+        sess = _require_admin(kj_admin, {"owner", "manager"})
+        rate_key = f"up_adm:{sess['actor']}"
+    else:
+        current_user = getattr(request.state, "user", None)
+        if not current_user and not _is_valid_admin_session(kj_admin):
+            raise HTTPException(status_code=401, detail="Please login before uploading reference photos.")
+        owner_user_id = int(current_user["id"]) if current_user else None
+        rate_key = f"up_usr:{owner_user_id or _client_ip(request)}"
+
+    if not _check_rate_limit(_PUBLIC_HITS, rate_key, limit=20, window_sec=3600):
+        raise HTTPException(status_code=429, detail="Upload limit reached. Try again later.")
+
+    raw = await file.read(media_utils.MAX_UPLOAD_BYTES + 1)
+    try:
+        clean_bytes, mime_type, width, height = media_utils.sanitize_and_reencode_image(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    saved = db.save_upload(clean_purpose, owner_user_id, mime_type, clean_bytes)
+    saved.update({"width": width, "height": height})
+    return JSONResponse(status_code=201, content=saved)
+
+
+@app.get("/api/uploads/{public_id}")
+def api_get_upload(public_id: str, request: Request, kj_admin: Optional[str] = Cookie(default=None)):
+    up = db.get_upload(public_id)
+    if not up:
+        raise HTTPException(status_code=404, detail="Image not found")
+    if up["purpose"] != "product":
+        is_admin = _is_valid_admin_session(kj_admin)
+        current_user = getattr(request.state, "user", None)
+        is_owner = bool(current_user and up.get("owner_user_id") and int(current_user["id"]) == int(up["owner_user_id"]))
+        if not (is_admin or is_owner):
+            raise HTTPException(status_code=403, detail="Private reference image access restricted")
+        cache_hdr = "private, no-store"
+    else:
+        cache_hdr = "public, max-age=86400"
+    raw = base64.b64decode(up["data_b64"])
+    return Response(
+        content=raw,
+        media_type=up["mime_type"],
+        headers={"Cache-Control": cache_hdr, "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@app.post("/api/calculator/preview")
+def api_calculator_preview(payload: CalculatorPreviewIn):
+    try:
+        calc = db.calculate_quote_estimate(
+            payload.metal,
+            payload.weight_grams,
+            wastage_pct=payload.wastage_pct,
+            making_mode=payload.making_mode,
+            making_value=payload.making_value,
+            include_gst=payload.include_gst,
+        )
+        return {"estimate": calc, "disclaimer": TRANSLATIONS["en"]["estimate_disclaimer"]}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/quotations")
+def api_create_quotation(payload: QuotationCreateIn, request: Request):
+    _verify_same_origin(request)
+    current_user = getattr(request.state, "user", None)
+    if not current_user:
+        raise HTTPException(status_code=401, detail="Please login or create a free account before requesting a shop quote.")
+    if not _check_rate_limit(_PUBLIC_HITS, "quote:" + str(current_user["id"]), limit=10, window_sec=300):
+        raise HTTPException(status_code=429, detail="Too many quotation requests. Please wait a few minutes.")
+    ref_upload_id = _validate_reference_upload(payload.reference_upload_id, int(current_user["id"]))
+    try:
+        quote = db.create_quotation(
+            user_id=int(current_user["id"]),
+            customer_name=current_user["full_name"],
+            phone=current_user["phone"],
+            metal=payload.metal,
+            weight_grams=payload.weight_grams,
+            wastage_pct=payload.wastage_pct,
+            making_mode=payload.making_mode,
+            making_value=payload.making_value,
+            include_gst=payload.include_gst,
+            notes=payload.notes,
+            reference_upload_id=ref_upload_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    wa_txt = (
+        f"Namaste Umesh Pattar, Shop Quote Request {quote['quote_code']} "
+        f"({quote['metal']}, {quote['weight_grams']}g) Est: ₹{round(quote['estimated_total']):,}"
+    )
+    return JSONResponse(
+        status_code=201,
+        content={
+            "quotation": quote,
+            "seller_wa_url": whatsapp.build_wa_link(whatsapp.seller_phone(), wa_txt),
+        },
+    )
+
+
+@app.post("/admin/quotations/{quote_id}/quote")
+def admin_send_quote(
+    request: Request,
+    quote_id: int,
+    shop_quoted_total: float = Form(...),
+    shop_note: str = Form(""),
+    kj_admin: Optional[str] = Cookie(default=None),
+):
+    _verify_same_origin(request)
+    sess = _require_admin(kj_admin, {"owner", "manager", "staff"})
+    ok, quote, err = db.admin_submit_quote(quote_id, shop_quoted_total, shop_note, sess["actor"])
+    if not ok:
+        raise HTTPException(status_code=400, detail=err)
+    db.log_audit(
+        sess["actor"],
+        sess["role"],
+        "quotation_quoted",
+        quote["quote_code"],
+        meta={"shop_quoted_total": shop_quoted_total},
+        ip_address=_client_ip(request),
+    )
+    return RedirectResponse(url="/admin?msg=quote_sent#quotations-box", status_code=303)
+
+
+@app.post("/account/quotations/{quote_id}/respond")
+def account_respond_quotation(
+    request: Request,
+    quote_id: int,
+    decision: str = Form(...),
+):
+    _verify_same_origin(request)
+    user = getattr(request.state, "user", None)
+    if not user:
+        return RedirectResponse(url="/login?next=/account", status_code=303)
+    ok, _, err = db.buyer_respond_quote(quote_id, int(user["id"]), decision)
+    if not ok:
+        raise HTTPException(status_code=400, detail=err)
+    return RedirectResponse(url="/account?msg=quote_updated#my-quotations", status_code=303)
+
+
+@app.get("/api/wishlist")
+def api_get_wishlist(request: Request):
+    user = getattr(request.state, "user", None)
+    if not user:
+        return {"product_ids": [], "products": []}
+    return {
+        "product_ids": db.list_wishlist_product_ids(int(user["id"])),
+        "products": db.list_wishlist_products(int(user["id"])),
+    }
+
+
+@app.post("/api/wishlist/toggle")
+def api_toggle_wishlist(payload: WishlistToggleIn, request: Request):
+    _verify_same_origin(request)
+    user = getattr(request.state, "user", None)
+    if not user:
+        raise HTTPException(status_code=401, detail="Please login to save ornaments to your wishlist.")
+    prod = db.get_product(payload.product_id)
+    if not prod or prod.get("is_archived"):
+        raise HTTPException(status_code=404, detail="Ornament not found")
+    saved, ids = db.toggle_wishlist(int(user["id"]), int(payload.product_id))
+    return {"saved": saved, "product_ids": ids}
+
+
 @app.post("/api/custom-repairs")
 def api_create_custom_repair(payload: CustomRepairIn, request: Request, background_tasks: BackgroundTasks = None):
     _verify_same_origin(request)
@@ -1487,6 +1711,7 @@ def api_create_custom_repair(payload: CustomRepairIn, request: Request, backgrou
         raise HTTPException(status_code=400, detail="Invalid request type.")
     if not payload.customer_name.strip():
         raise HTTPException(status_code=400, detail="Name and phone number are required.")
+    ref_upload_id = _validate_reference_upload(payload.reference_upload_id, int(current_user["id"]))
     req_row = db.create_custom_repair(
         request_type=payload.request_type,
         customer_name=payload.customer_name,
@@ -1497,6 +1722,7 @@ def api_create_custom_repair(payload: CustomRepairIn, request: Request, backgrou
         approx_weight=payload.approx_weight,
         payment_mode=payload.payment_mode,
         description=payload.description,
+        reference_upload_id=ref_upload_id,
     )
     buyer_msg, seller_msg = whatsapp.format_repair_messages(req_row)
     seller_wa_url = whatsapp.build_wa_link(whatsapp.seller_phone(), seller_msg)
@@ -1626,6 +1852,7 @@ def _auth_msg(code: str, lang: str) -> str:
         "otp_sent": "A 6-digit verification OTP has been sent to your email. Check Spam/Promotions if not in Inbox.",
         "otp_verified": "Your email address is now verified!",
         "otp_invalid": "Invalid or expired 6-digit OTP. Please request a fresh OTP.",
+        "quote_updated": "Your quotation response has been saved.",
         "email_unconfigured": "Online password recovery is temporarily unavailable. Please call +91 99800 84378 for assistance.",
         "server_error": "Something went wrong. Please try again in a moment.",
     }
@@ -1648,6 +1875,7 @@ def _auth_msg(code: str, lang: str) -> str:
         "otp_sent": "6-ಅಂಕಿಯ OTP ಅನ್ನು ನಿಮ್ಮ ಇಮೇಲ್‌ಗೆ ಕಳುಹಿಸಲಾಗಿದೆ.",
         "otp_verified": "ನಿಮ್ಮ ಇಮೇಲ್ ಯಶಸ್ವಿಯಾಗಿ ಪರಿಶೀಲಿಸಲಾಗಿದೆ!",
         "otp_invalid": "ತಪ್ಪಾದ ಅಥವಾ ಅವಧಿ ಮುಗಿದ OTP. ದಯವಿಟ್ಟು ಹೊಸ OTP ಕಳುಹಿಸಿ.",
+        "quote_updated": "ನಿಮ್ಮ ದರಪಟ್ಟಿ (Quote) ಪ್ರತಿಕ್ರಿಯೆಯನ್ನು ಉಳಿಸಲಾಗಿದೆ.",
         "email_unconfigured": "ಸ್ವಯಂಚಾಲಿತ ಇಮೇಲ್ ಸೇವೆ ಇನ್ನೂ ಸಕ್ರಿಯಗೊಂಡಿಲ್ಲ. ಸಹಾಯಕ್ಕಾಗಿ +91 99800 84378 ಗೆ ಕರೆ ಮಾಡಿ.",
         "server_error": "ಕ್ಷಮಿಸಿ, ತಾತ್ಕಾಲಿಕ ದೋಷ ಉಂಟಾಗಿದೆ. ದಯವಿಟ್ಟು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
     }
@@ -2073,7 +2301,9 @@ def account_page(
     if not user:
         return RedirectResponse(url="/login?next=/account", status_code=303)
     history = db.get_user_orders_and_repairs(user["phone"])
-    valid_msgs = {"account_created", "profile_updated", "otp_sent", "otp_verified"}
+    quotations = db.list_quotations_for_user(int(user["id"]))
+    wishlist_products = db.list_wishlist_products(int(user["id"]))
+    valid_msgs = {"account_created", "profile_updated", "otp_sent", "otp_verified", "quote_updated"}
     valid_errs = {"invalid_name", "invalid_email", "email_exists", "otp_invalid", "email_unconfigured", "rate_limited", "server_error"}
     return templates.TemplateResponse(
         request,
@@ -2085,6 +2315,8 @@ def account_page(
             "user": user,
             "orders": history["orders"],
             "repairs": history["repairs"],
+            "quotations": quotations,
+            "wishlist_products": wishlist_products,
             "message": _auth_msg(msg, lang) if msg in valid_msgs else None,
             "error": _auth_msg(err, lang) if err in valid_errs else None,
             "active_page": "account",

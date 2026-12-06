@@ -260,8 +260,8 @@
                     </select>
                 </div>
                 <div class="field-group">
-                    <label>Image Path</label>
-                    <select name="image_url">
+                    <label>Image Path or Uploaded Photo</label>
+                    <select onchange="this.closest('form').querySelector('.prod-img-url').value=this.value">
                         <option value="/static/images/ornament-mangalsutra.jpg">Mangalsutra</option>
                         <option value="/static/images/ornament-necklace.jpg">Bridal Necklace / Haar</option>
                         <option value="/static/images/ornament-kasinasara.jpg">Kasina Sara (Coin Haar)</option>
@@ -276,6 +276,11 @@
                         <option value="/static/images/ornament-pooja.jpg">Silver Pooja Diya &amp; Kalash</option>
                         <option value="/static/images/ornament-silver.jpg">Silver &amp; Pooja Combined</option>
                     </select>
+                    <input class="prod-img-url" name="image_url" type="text" value="/static/images/ornament-mangalsutra.jpg" required style="margin-top:0.35em;">
+                    <div style="display:flex; gap:0.4em; align-items:center; margin-top:0.35em;">
+                        <input type="file" accept="image/jpeg,image/png,image/webp" class="admin-photo-file">
+                        <button type="button" class="button-outline-red admin-photo-upload-btn" style="padding:0.25em 0.6em; font-size:0.72em;">Upload Photo</button>
+                    </div>
                 </div>
                 <div class="field-group">
                     <label>HUID / Hallmark Code (optional, verified only)</label>
@@ -392,8 +397,8 @@
                                             </select>
                                         </div>
                                         <div class="field-group">
-                                            <label>Image Path</label>
-                                            <select name="image_url">
+                                            <label>Image Path / Upload</label>
+                                            <select onchange="this.closest('form').querySelector('.prod-img-url').value=this.value">
                                                 {% for img_url, img_lbl in [
                                                     ('/static/images/ornament-mangalsutra.jpg', 'Mangalsutra'),
                                                     ('/static/images/ornament-necklace.jpg', 'Bridal Necklace / Haar'),
@@ -412,6 +417,11 @@
                                                 <option value="{{ img_url }}" {{ 'selected' if p.image_url == img_url else '' }}>{{ img_lbl }}</option>
                                                 {% endfor %}
                                             </select>
+                                            <input class="prod-img-url" name="image_url" type="text" value="{{ p.image_url }}" required style="margin-top:0.3em;">
+                                            <div style="display:flex; gap:0.4em; align-items:center; margin-top:0.3em;">
+                                                <input type="file" accept="image/jpeg,image/png,image/webp" class="admin-photo-file">
+                                                <button type="button" class="button-outline-red admin-photo-upload-btn" style="padding:0.25em 0.6em; font-size:0.72em;">Upload</button>
+                                            </div>
                                         </div>
                                         <div class="field-group">
                                             <label>HUID</label>
@@ -530,7 +540,10 @@
                             <td><strong>{{ r.request_code }}</strong><br><small>{{ r.created_at }}</small></td>
                             <td>{{ r.request_type }}<br><small>{{ r.payment_mode }}</small></td>
                             <td>{{ r.customer_name }}<br>{{ r.phone }}<br><small>{{ r.village_address }}</small></td>
-                            <td>{{ r.ornament_type }} ({{ r.metal }}, {{ r.approx_weight }})<br><small>{{ r.description }}</small></td>
+                            <td>
+                                {{ r.ornament_type }} ({{ r.metal }}, {{ r.approx_weight }})<br><small>{{ r.description }}</small>
+                                {% if r.reference_upload_id %}<br><a class="auth-link" href="/api/uploads/{{ r.reference_upload_id }}" target="_blank" rel="noopener">View Customer Photo ↗</a>{% endif %}
+                            </td>
                             <td>
                                 <form method="post" action="/admin/repairs/{{ r.id }}/status" class="admin-status-form">
                                     <select name="status">
@@ -543,6 +556,54 @@
                                     <button type="submit" class="button-solid" style="padding:0.3em 0.7em; font-size:0.72em;">Save</button>
                                 </form>
                                 <a class="status-badge" style="margin-top:0.5em; text-decoration:none;" href="{{ r.wa_buyer_url }}" target="_blank" rel="noopener">WhatsApp Buyer</a>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- 4B. QUOTATION REQUESTS -->
+        <div class="panel-box" id="quotations-box">
+            <h2>Custom Shop Quotation Requests ({{ quotations|length }})</h2>
+            <form method="get" action="/admin#quotations-box" class="admin-filter-row">
+                <input type="text" name="quote_q" value="{{ quote_q }}" placeholder="Search Quote ID, customer name, or phone">
+                <select name="quote_status">
+                    <option value="all">All Statuses</option>
+                    {% for st in ['requested','quoted','approved','declined'] %}
+                    <option value="{{ st }}" {{ 'selected' if quote_status == st else '' }}>{{ st }}</option>
+                    {% endfor %}
+                </select>
+                <button type="submit" class="button-solid" style="padding:0.4em 0.9em;">Filter Quotes</button>
+            </form>
+            <div class="table-scroll">
+                <table class="admin-table">
+                    <thead>
+                        <tr><th>Quote ID</th><th>Customer</th><th>Specs &amp; Photo</th><th>Calculator Est.</th><th>Shop Confirmed Quote</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for q in quotations %}
+                        <tr>
+                            <td><strong>{{ q.quote_code }}</strong><br><small>{{ q.created_at }}</small><br><span class="status-badge">{{ q.status }}</span></td>
+                            <td>{{ q.customer_name }}<br>{{ q.phone }}</td>
+                            <td>
+                                {{ q.metal }} • {{ q.weight_grams }}g ({{ q.making_mode }}: {{ q.making_value }})
+                                {% if q.notes %}<br><small>{{ q.notes }}</small>{% endif %}
+                                {% if q.reference_upload_id %}<br><a class="auth-link" href="/api/uploads/{{ q.reference_upload_id }}" target="_blank" rel="noopener">Customer Reference Photo ↗</a>{% endif %}
+                            </td>
+                            <td>₹{{ "{:,.0f}".format(q.estimated_total or 0) }}</td>
+                            <td>
+                                {% if q.status in ['requested', 'quoted'] %}
+                                <form method="post" action="/admin/quotations/{{ q.id }}/quote" class="admin-status-form">
+                                    <input type="number" name="shop_quoted_total" step="1" min="1" required value="{{ q.shop_quoted_total|int if q.shop_quoted_total else q.estimated_total|int }}" placeholder="Confirmed ₹">
+                                    <input type="text" name="shop_note" value="{{ q.shop_note or '' }}" placeholder="Shop note / wastage / timeline">
+                                    <button type="submit" class="button-solid" style="padding:0.3em 0.7em; font-size:0.72em;">Send Quote</button>
+                                </form>
+                                {% else %}
+                                <strong>₹{{ "{:,.0f}".format(q.shop_quoted_total or 0) }}</strong>
+                                {% if q.shop_note %}<br><small>{{ q.shop_note }}</small>{% endif %}
+                                {% endif %}
                             </td>
                         </tr>
                         {% endfor %}
