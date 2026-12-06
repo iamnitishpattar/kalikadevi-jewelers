@@ -21,7 +21,7 @@
             <form method="post" action="/admin/login" class="form-grid" style="margin-top: 1em;">
                 <div class="field-group">
                     <label for="pin">{{ 'Owner PIN / Password' if lang == 'en' else 'ಮಾಲೀಕರ ಪಿನ್ / ಪಾಸ್‌ವರ್ಡ್' }}</label>
-                    <input id="pin" name="pin" type="password" required placeholder="Enter Owner PIN (default: 9980)">
+                    <input id="pin" name="pin" type="password" required placeholder="{{ 'Enter Owner PIN / Password' if lang == 'en' else 'ಮಾಲೀಕರ ಪಿನ್ / ಪಾಸ್‌ವರ್ಡ್ ನಮೂದಿಸಿ' }}">
                 </div>
                 <button type="submit" class="button-solid">{{ 'Login' if lang == 'en' else 'ಲಾಗಿನ್' }}</button>
             </form>

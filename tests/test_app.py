@@ -165,6 +165,11 @@ def test_auth_order_gate_and_tracking(client):
 
 def test_admin_backup_auth_csrf_and_restore_roundtrip(client, tmp_path):
     client.cookies.clear()
+    # Unauthenticated /admin login form must not reveal default PIN hints
+    r_admin_page = client.get("/admin")
+    assert r_admin_page.status_code == 200
+    assert "Enter Owner PIN / Password" in r_admin_page.text
+    assert "default:" not in r_admin_page.text.lower()
     # Unauthenticated rejected
     r_unauth = client.post(
         "/admin/backup.json",
