@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block content %}
+<section id="hero" style="min-height: 21em; padding-bottom: 5em;">
+    <div aria-hidden="true" id="dark"></div>
+    <div class="container hero-content">
+        <div class="heroText">
+            <h1 id="home-h">{{ product.name_kn if lang == 'kn' else product.name_en }}</h1>
+            <h2>{{ product.metal }} • {{ product.weight_grams }} g • {{ t.stock_labels.get(product.stock_status, 'In Stock') }}</h2>
+        </div>
+    </div>
+    <div aria-hidden="true" class="white-clip"></div>
+    <div aria-hidden="true" class="red-clip"></div>
+</section>
+
+<section class="standard" style="padding-top: 2em;">
+    <div class="container">
+        <div class="panel-box product-detail-grid">
+            <div class="product-detail-media">
+                <span class="metal-badge">{{ product.metal }}</span>
+                <span class="stock-pill stock-{{ product.stock_status }}">{{ t.stock_labels.get(product.stock_status, 'In Stock') }}</span>
+                <img src="{{ product.image_url }}" alt="{{ product.name_kn if lang == 'kn' else product.name_en }}">
+            </div>
+            <div class="product-detail-info">
+                <a href="/#order-catalog" class="auth-link" style="font-size:0.8em;">&larr; {{ t.nav_order }}</a>
+                <h2 style="margin: 0.4em 0;">{{ product.name_kn if lang == 'kn' else product.name_en }}</h2>
+                <p style="font-size:0.85em; opacity:0.9; line-height:1.55; margin-bottom:1em;">
+                    {{ product.desc_kn if lang == 'kn' else product.desc_en }}
+                </p>
+
+                <div class="price-breakdown" style="margin-bottom: 0.8em;">
+                    <div class="price-row"><span>{{ 'Gross Weight' if lang == 'en' else 'ಒಟ್ಟು ತೂಕ' }}</span><span>{{ product.weight_grams }} g</span></div>
+                    {% if product.net_weight_grams %}
+                    <div class="price-row"><span>{{ 'Net Metal Weight' if lang == 'en' else 'ಶುದ್ಧ ಲೋಹದ ತೂಕ' }}</span><span>{{ product.net_weight_grams }} g</span></div>
+                    {% endif %}
+                    {% if product.huid_code %}
+                    <div class="price-row"><span>HUID / Hallmark</span><span>{{ product.huid_code }}</span></div>
+                    {% endif %}
+                    <div class="price-row"><span>{{ t.metal_val_label }}</span><span>₹{{ product.metal_value | inr }}</span></div>
+                    <div class="price-row"><span>{{ t.making_label }}</span><span>₹{{ product.making_charge | inr }}</span></div>
+                    <div class="price-row price-total"><span>{{ t.est_total_label }}</span><span>₹{{ product.estimated_total | inr }}</span></div>
+                </div>
+
+                <p class="estimate-note">{{ t.estimate_disclaimer }}<br><small>{{ rates.source }} ({{ rates.updated_at }})</small></p>
+
+                <div class="product-actions" style="margin-top: 1em;">
+                    <button type="button" class="button-solid add-cart-btn"
+                            {% if product.stock_status == 'out_of_stock' %}disabled{% endif %}
+                            data-id="{{ product.id }}"
+                            data-name="{{ product.name_kn if lang == 'kn' else product.name_en }}"
+                            data-metal="{{ product.metal }}"
+                            data-weight="{{ product.weight_grams }}"
+                            data-price="{{ product.estimated_total }}">
+                        {{ t.stock_labels.out_of_stock if product.stock_status == 'out_of_stock' else t.add_to_cart }}
+                    </button>
+                    {% if request.state.user %}
+                    <a class="button-outline-red" href="{{ product.wa_order_url }}" target="_blank" rel="noopener">
+                        {{ 'WhatsApp ನಲ್ಲಿ ಆರ್ಡರ್ ಮಾಡಿ' if lang == 'kn' else 'Order on WhatsApp' }}
+                    </a>
+                    {% else %}
+                    <a class="button-outline-red" href="/login?next=/product/{{ product.slug }}">
+                        {{ t.auth_login_to_order }}
+                    </a>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+{% endblock %}

@@ -498,3 +498,161 @@ def test_external_retry_timeouts_backoff_and_duplicate_protection(client):
         assert r1.status_code == 200
         assert r2.status_code == 200
         assert handled[0] == 1
+
+
+def test_product_detail_policies_and_seo_routes(client):
+    r_home = client.get("/")
+    assert r_home.status_code == 200
+    assert '"@type": "JewelryStore"' in r_home.text
+    assert "Estimate only" in r_home.text
+
+    r_prod = client.get("/product/traditional-karnataka-mangalsutra")
+    assert r_prod.status_code == 200
+    assert "Traditional Karnataka Mangalsutra" in r_prod.text
+    assert "Estimate only" in r_prod.text
+
+    client.cookies.set("kj_lang", "kn")
+    r_prod_kn = client.get("/product/traditional-karnataka-mangalsutra")
+    r_pol_kn = client.get("/policies")
+    client.cookies.clear()
+    assert r_prod_kn.status_code == 200
+    assert "ಅಂದಾಜು ಬೆಲೆ ಮಾತ್ರ" in r_prod_kn.text
+    assert r_pol_kn.status_code == 200
+    assert "ಗೌಪ್ಯತಾ ನೀತಿ" in r_pol_kn.text
+
+    r_missing = client.get("/product/non-existent-ornament-xyz")
+    assert r_missing.status_code == 404
+
+    r_pol = client.get("/policies")
+    assert r_pol.status_code == 200
+    assert "Privacy Notice" in r_pol.text
+
+    r_robots = client.get("/robots.txt")
+    assert r_robots.status_code == 200
+    assert "Disallow: /admin" in r_robots.text
+    assert "Sitemap:" in r_robots.text
+
+    r_sitemap = client.get("/sitemap.xml")
+    assert r_sitemap.status_code == 200
+    assert "application/xml" in r_sitemap.headers.get("content-type", "")
+    assert "/product/traditional-karnataka-mangalsutra" in r_sitemap.text
+
+
+def test_catalog_sort_stock_filter_and_decimal_order_validation(client):
+    # Price sorting and stock filtering
+    r_asc = client.get("/api/products?sort=price_asc")
+    r_desc = client.get("/api/products?sort=price_desc")
+    assert r_asc.status_code == 200
+    assert r_desc.status_code == 200
+    totals_asc = [p["estimated_total"] for p in r_asc.json()["products"]]
+    totals_desc = [p["estimated_total"] for p in r_desc.json()["products"]]
+    assert totals_asc == sorted(totals_asc)
+    assert totals_desc == sorted(totals_desc, reverse=True)
+
+    # Exact Decimal ROUND_HALF_UP calculation
+    rates = {"gold_24k_10g": 80000, "gold_22k_10g": 73333, "gold_18k_10g": 60000, "silver_1kg": 95000}
+    calc = db.calculate_item_price({"metal": "22K Gold", "weight_grams": 10.125, "making_charge": 1500.5}, rates)
+    assert calc["metal_value"] == 74250
+    assert calc["making_charge"] == 1501
+    assert calc["estimated_total"] == 75751
+
+    # Out-of-stock ornament blocked from checkout & filtered cleanly
+    conn = db.get_conn()
+    ts = db.now_str()
+    try:
+        cur = conn.execute(
+            """
+            INSERT INTO products (
+                slug, category, metal, name_en, name_kn, desc_en, desc_kn,
+                weight_grams, making_charge, image_url, in_stock, featured,
+                stock_status, is_archived, updated_at, created_at
+            ) VALUES (?, 'rings', '22K Gold', 'Sold Ring', 'ಮಾರಾಟವಾದ ಉಂಗುರ', 'Out', 'ಇಲ್ಲ',
+                      5.0, 500, '/static/images/ornament-ring.jpg', 0, 0, 'out_of_stock', 0, ?, ?)
+            """,
+            ("sold-ring-ci-test", ts, ts),
+        )
+        oos_id = cur.lastrowid
+        conn.commit()
+    finally:
+        conn.close()
+    db.invalidate_cache()
+
+    try:
+        r_oos = client.get("/api/products?stock_status=out_of_stock")
+        r_instock = client.get("/api/products?stock_status=in_stock")
+        assert any(p["id"] == oos_id for p in r_oos.json()["products"])
+        assert all(p["id"] != oos_id for p in r_instock.json()["products"])
+
+        with pytest.raises(ValueError, match="No valid available ornaments"):
+            db.create_order(
+                customer_name="Test Buyer",
+                phone="9876543210",
+                village_address="Kokatnur",
+                payment_mode="cod",
+                delivery_mode="pickup",
+                advance_amount=0,
+                advance_ref="",
+                items=[{"product_id": oos_id, "quantity": 1}],
+            )
+    finally:
+        conn = db.get_conn()
+        try:
+            conn.execute("DELETE FROM products WHERE id = ?", (oos_id,))
+            conn.commit()
+        finally:
+            conn.close()
+        db.invalidate_cache()
+
+
+def test_bullion_rate_plausibility_and_spike_guard(client):
+    assert main._are_rates_plausible(90000, 82500, 67500, 100000) is True
+    assert main._are_rates_plausible(0, 82500, 67500, 100000) is False
+    assert main._are_rates_plausible(70000, 82500, 67500, 100000) is False  # inverted purity 22K > 24K
+    prev = {"gold_24k_10g": 90000, "silver_1kg": 100000, "is_manual_override": 0}
+    assert main._are_rates_plausible(130000, 119000, 97500, 100000, prev_rates=prev) is False  # +44% outlier spike
+
+    saved_before = db.get_rates()
+    db.update_rates(90000, 82500, 67500, 100000, "CI Baseline", is_manual_override=0)
+
+    class _RateResp:
+        def __init__(self, body: bytes):
+            self._body = body
+            self.status = 200
+
+        def read(self, _n: int = -1):
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    bad_gold = (
+        b"<html><body>24K Gold /g \xe2\x82\xb9 15,000 "
+        b"22K Gold /g \xe2\x82\xb9 13,750 "
+        b"18K Gold /g \xe2\x82\xb9 11,250</body></html>"
+    )
+    ok_silver = b"<html><body>1 Kg May 1, 2026 \xe2\x82\xb9 1,00,000 \xe2\x82\xb9 1,00,000 \xe2\x82\xb9 1,00,000</body></html>"
+
+    def _fake_urlopen(req, timeout=8):
+        url = req.full_url
+        if "goodreturns.in/gold-rates" in url:
+            return _RateResp(bad_gold)
+        if "goodreturns.in/silver-rates" in url:
+            return _RateResp(ok_silver)
+        raise urllib.error.URLError("fallback disabled in unit test")
+
+    try:
+        with patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+            res = main.fetch_live_market_rates()
+        assert res["gold_24k_10g"] == 90000
+    finally:
+        db.update_rates(
+            saved_before["gold_24k_10g"],
+            saved_before["gold_22k_10g"],
+            saved_before["gold_18k_10g"],
+            saved_before["silver_1kg"],
+            saved_before["source"],
+            is_manual_override=int(saved_before.get("is_manual_override") or 0),
+        )

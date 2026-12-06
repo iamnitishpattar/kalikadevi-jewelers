@@ -294,6 +294,32 @@ def get_lang(lang_cookie: Optional[str]) -> str:
     return "kn" if lang_cookie == "kn" else "en"
 
 
+def _are_rates_plausible(
+    gold_24k_10g: float,
+    gold_22k_10g: float,
+    gold_18k_10g: float,
+    silver_1kg: float,
+    prev_rates: dict | None = None,
+) -> bool:
+    """Reject malformed, negative, inverted-purity, or >25% outlier bullion readings."""
+    try:
+        g24, g22, g18, ag = float(gold_24k_10g), float(gold_22k_10g), float(gold_18k_10g), float(silver_1kg)
+    except (TypeError, ValueError):
+        return False
+    if not (30_000 <= g24 <= 500_000 and 20_000 <= ag <= 600_000):
+        return False
+    if not (0 < g18 < g22 < g24):
+        return False
+    if prev_rates and not prev_rates.get("is_manual_override"):
+        prev_24 = float(prev_rates.get("gold_24k_10g") or 0)
+        prev_ag = float(prev_rates.get("silver_1kg") or 0)
+        if prev_24 > 0 and abs(g24 - prev_24) / prev_24 > 0.25:
+            return False
+        if prev_ag > 0 and abs(ag - prev_ag) / prev_ag > 0.25:
+            return False
+    return True
+
+
 def fetch_live_market_rates() -> dict:
     """
     Fetch live Karnataka retail bullion rates (24K, 22K, 18K Gold + Silver)
@@ -301,6 +327,7 @@ def fetch_live_market_rates() -> dict:
     spot with Indian landed bullion parity if unavailable.
     """
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+    prev_rates = db.get_rates()
     try:
         _, g_bytes = infra.http_fetch_with_retry(
             urllib.request.Request("https://www.goodreturns.in/gold-rates/bangalore.html", headers=headers),
@@ -332,14 +359,17 @@ def fetch_live_market_rates() -> dict:
             gold_22k_10g = int(m22.group(1).replace(",", "")) * 10
             gold_18k_10g = int(m18.group(1).replace(",", "")) * 10
             silver_1kg = int(ms.group(1).replace(",", ""))
-            return db.update_rates(
-                gold_24k_10g=gold_24k_10g,
-                gold_22k_10g=gold_22k_10g,
-                gold_18k_10g=gold_18k_10g,
-                silver_1kg=silver_1kg,
-                source="Karnataka Live Bullion (Excl. 3% GST)",
-                is_manual_override=0,
-            )
+            if not _are_rates_plausible(gold_24k_10g, gold_22k_10g, gold_18k_10g, silver_1kg, prev_rates):
+                _LOG.warning("Rejected implausible GoodReturns bullion reading", extra={"extra_data": {"g24": gold_24k_10g, "ag": silver_1kg}})
+            else:
+                return db.update_rates(
+                    gold_24k_10g=gold_24k_10g,
+                    gold_22k_10g=gold_22k_10g,
+                    gold_18k_10g=gold_18k_10g,
+                    silver_1kg=silver_1kg,
+                    source="Karnataka Live Bullion (Excl. 3% GST)",
+                    is_manual_override=0,
+                )
     except Exception as exc:
         _LOG.warning("GoodReturns rate fetch fallback", extra={"extra_data": {"err": str(exc)[:120]}})
 
@@ -359,6 +389,9 @@ def fetch_live_market_rates() -> dict:
         gold_22k_10g = round(gold_24k_10g * 0.9166 / 10) * 10
         gold_18k_10g = round(gold_24k_10g * 0.750 / 10) * 10
         silver_1kg = round((xag_usd_oz / 31.1034768) * usd_inr * 1000 * 1.26 / 50) * 50
+        if not _are_rates_plausible(gold_24k_10g, gold_22k_10g, gold_18k_10g, silver_1kg, prev_rates):
+            _LOG.warning("Rejected implausible spot bullion reading", extra={"extra_data": {"g24": gold_24k_10g, "ag": silver_1kg}})
+            return prev_rates
 
         return db.update_rates(
             gold_24k_10g=gold_24k_10g,
@@ -370,7 +403,7 @@ def fetch_live_market_rates() -> dict:
         )
     except Exception as exc:
         _LOG.warning("Spot bullion fallback failed, keeping cached rates", extra={"extra_data": {"err": str(exc)[:120]}})
-        return db.get_rates()
+        return prev_rates
 
 
 class OrderItemIn(BaseModel):
@@ -440,6 +473,85 @@ def home_page(request: Request, kj_lang: Optional[str] = Cookie(default=None)):
             "active_page": "home",
         },
     )
+
+
+@app.get("/product/{slug}", response_class=HTMLResponse)
+def product_detail_page(request: Request, slug: str, kj_lang: Optional[str] = Cookie(default=None)):
+    lang = get_lang(kj_lang)
+    rates = db.get_rates()
+    product = db.get_product_by_slug(slug, rates=rates)
+    if not product:
+        raise HTTPException(status_code=404, detail="Ornament not found")
+    is_logged_in = bool(getattr(request.state, "user", None))
+    sp = whatsapp.seller_phone()
+    product["wa_order_url"] = (
+        whatsapp.build_direct_product_order_url(product, lang, seller_ph=sp)
+        if is_logged_in
+        else f"/login?next=/product/{urllib.parse.quote(slug)}"
+    )
+    name = product["name_kn"] if lang == "kn" else product["name_en"]
+    desc = product["desc_kn"] if lang == "kn" else product["desc_en"]
+    return templates.TemplateResponse(
+        request,
+        "product.html",
+        {
+            "lang": lang,
+            "t": TRANSLATIONS[lang],
+            "categories": CATEGORIES,
+            "rates": rates,
+            "product": product,
+            "page_title": f"{name} | {TRANSLATIONS[lang]['brand']}",
+            "page_description": desc,
+            "og_image": f"https://kalikadevigold.dpdns.org{product['image_url']}",
+            "canonical_url": f"https://kalikadevigold.dpdns.org/product/{urllib.parse.quote(product['slug'])}",
+            "active_page": "product",
+        },
+    )
+
+
+@app.get("/policies", response_class=HTMLResponse)
+def policies_page(request: Request, kj_lang: Optional[str] = Cookie(default=None)):
+    lang = get_lang(kj_lang)
+    return templates.TemplateResponse(
+        request,
+        "policies.html",
+        {
+            "lang": lang,
+            "t": TRANSLATIONS[lang],
+            "categories": CATEGORIES,
+            "canonical_url": "https://kalikadevigold.dpdns.org/policies",
+            "active_page": "policies",
+        },
+    )
+
+
+@app.get("/robots.txt", response_class=PlainTextResponse)
+def robots_txt():
+    return (
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Disallow: /admin\n"
+        "Disallow: /account\n"
+        "Disallow: /login\n"
+        "Disallow: /signup\n"
+        "Disallow: /forgot-password\n"
+        "Disallow: /reset-password\n"
+        "Disallow: /api/\n"
+        "Sitemap: https://kalikadevigold.dpdns.org/sitemap.xml\n"
+    )
+
+
+@app.get("/sitemap.xml")
+def sitemap_xml():
+    import html as _html
+
+    base = "https://kalikadevigold.dpdns.org"
+    urls = [f"{base}/", f"{base}/policies", f"{base}/track"]
+    for p in db.list_products():
+        urls.append(f"{base}/product/{urllib.parse.quote(p['slug'])}")
+    entries = "".join(f"<url><loc>{_html.escape(u)}</loc></url>" for u in urls)
+    xml = f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{entries}</urlset>'
+    return Response(content=xml, media_type="application/xml; charset=utf-8")
 
 
 @app.get("/track", response_class=HTMLResponse)
@@ -635,26 +747,61 @@ def admin_add_product(
     image_url: str = Form(...),
     desc_en: str = Form(...),
     desc_kn: str = Form(...),
+    stock_status: str = Form("in_stock"),
+    net_weight_grams: str = Form(""),
+    huid_code: str = Form(""),
     kj_admin: Optional[str] = Cookie(default=None),
 ):
     _verify_same_origin(request)
     if not _is_valid_admin_session(kj_admin):
         raise HTTPException(status_code=401, detail="Unauthorized")
+    clean_stock = stock_status.strip() if stock_status.strip() in db.ALLOWED_STOCK_STATUSES else "in_stock"
+    in_stock_flag = 0 if clean_stock == "out_of_stock" else 1
+    net_wt = None
+    if net_weight_grams.strip():
+        try:
+            parsed_net = float(net_weight_grams.strip())
+            if parsed_net <= 0 or parsed_net > weight_grams:
+                raise HTTPException(status_code=400, detail="Net weight must be > 0 and <= gross weight")
+            net_wt = parsed_net
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid net weight")
     if weight_grams <= 0 or making_charge < 0 or not image_url.startswith("/static/images/"):
         raise HTTPException(status_code=400, detail="Invalid ornament fields")
     slug = f"{category}-{re.sub(r'[^a-z0-9-]+', '', name_en.lower().replace(' ', '-'))}-{int(time.time())}"
+    now_ts = db.now_str()
     conn = db.get_conn()
-    conn.execute(
-        """
-        INSERT INTO products (
-            slug, category, metal, name_en, name_kn, desc_en, desc_kn,
-            weight_grams, making_charge, image_url, in_stock, featured, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?)
-        """,
-        (slug, category[:40], metal[:40], name_en.strip()[:120], name_kn.strip()[:120], desc_en.strip()[:400], desc_kn.strip()[:400], weight_grams, making_charge, image_url, db.now_str()),
-    )
-    conn.commit()
-    conn.close()
+    try:
+        conn.execute(
+            """
+            INSERT INTO products (
+                slug, category, metal, name_en, name_kn, desc_en, desc_kn,
+                weight_grams, making_charge, image_url, in_stock, featured,
+                stock_status, net_weight_grams, huid_code, is_archived, updated_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 0, ?, ?)
+            """,
+            (
+                slug,
+                category[:40],
+                metal[:40],
+                name_en.strip()[:120],
+                name_kn.strip()[:120],
+                desc_en.strip()[:400],
+                desc_kn.strip()[:400],
+                weight_grams,
+                making_charge,
+                image_url,
+                in_stock_flag,
+                clean_stock,
+                net_wt,
+                huid_code.strip().upper()[:20],
+                now_ts,
+                now_ts,
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
     db.invalidate_cache()
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -919,11 +1066,22 @@ async def whatsapp_webhook_receive(request: Request, background_tasks: Backgroun
 
 
 @app.get("/api/products")
-def api_products(request: Request, category: str = "all", metal: str = "all", q: str = "", lang: str = "en"):
+def api_products(
+    request: Request,
+    category: str = "all",
+    metal: str = "all",
+    q: str = "",
+    stock_status: str = "all",
+    sort: str = "featured",
+    lang: str = "en",
+):
+    clean_sort = sort if sort in ("featured", "price_asc", "price_desc", "newest") else "featured"
     prods = db.list_products(
         category=(category or "all")[:40],
         metal=(metal or "all")[:40],
         query=(q or "")[:100],
+        stock_status=(stock_status or "all")[:30],
+        sort=clean_sort,
     )
     is_logged_in = bool(getattr(request.state, "user", None))
     sp = whatsapp.seller_phone()
@@ -931,7 +1089,7 @@ def api_products(request: Request, category: str = "all", metal: str = "all", q:
         p["wa_order_url"] = (
             whatsapp.build_direct_product_order_url(p, "kn" if lang == "kn" else "en", seller_ph=sp)
             if is_logged_in
-            else "/login?next=/#order-catalog"
+            else f"/login?next=/product/{urllib.parse.quote(p['slug'])}"
         )
     return {"products": prods, "is_logged_in": is_logged_in}
 

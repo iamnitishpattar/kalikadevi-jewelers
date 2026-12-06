@@ -170,24 +170,47 @@
                     <input name="name_kn" type="text" required>
                 </div>
                 <div class="field-group">
-                    <label>Weight (grams)</label>
+                    <label>Gross Weight (grams)</label>
                     <input name="weight_grams" type="number" step="0.1" required>
+                </div>
+                <div class="field-group">
+                    <label>Net Metal Weight (grams, optional)</label>
+                    <input name="net_weight_grams" type="number" step="0.1" placeholder="Optional if same as gross">
                 </div>
                 <div class="field-group">
                     <label>Making Charge (₹)</label>
                     <input name="making_charge" type="number" step="1" required>
                 </div>
                 <div class="field-group">
+                    <label>Availability Label</label>
+                    <select name="stock_status">
+                        <option value="in_stock">In Stock</option>
+                        <option value="made_to_order">Made to Order</option>
+                        <option value="sample_design">Sample Design</option>
+                        <option value="out_of_stock">Out of Stock</option>
+                    </select>
+                </div>
+                <div class="field-group">
                     <label>Image Path</label>
                     <select name="image_url">
                         <option value="/static/images/ornament-mangalsutra.jpg">Mangalsutra</option>
-                        <option value="/static/images/ornament-necklace.jpg">Necklace / Haar</option>
+                        <option value="/static/images/ornament-necklace.jpg">Bridal Necklace / Haar</option>
+                        <option value="/static/images/ornament-kasinasara.jpg">Kasina Sara (Coin Haar)</option>
                         <option value="/static/images/ornament-bangles.jpg">Bangles / Kadas</option>
                         <option value="/static/images/ornament-earrings.jpg">Earrings / Jhumkas</option>
-                        <option value="/static/images/ornament-rings.jpg">Rings</option>
-                        <option value="/static/images/ornament-chains.jpg">Chains / Nose Pin / Kids</option>
-                        <option value="/static/images/ornament-silver.jpg">Silver Payal / Pooja</option>
+                        <option value="/static/images/ornament-rings.jpg">Gold Rings</option>
+                        <option value="/static/images/ornament-chains.jpg">Gold Chains</option>
+                        <option value="/static/images/ornament-nosepin.jpg">Gold Nose Pin / Nath</option>
+                        <option value="/static/images/ornament-kids.jpg">Kids Gold Kada</option>
+                        <option value="/static/images/ornament-coin.jpg">24K Gold Coin</option>
+                        <option value="/static/images/ornament-payal.jpg">Silver Payal / Anklets</option>
+                        <option value="/static/images/ornament-pooja.jpg">Silver Pooja Diya &amp; Kalash</option>
+                        <option value="/static/images/ornament-silver.jpg">Silver &amp; Pooja Combined</option>
                     </select>
+                </div>
+                <div class="field-group">
+                    <label>HUID / Hallmark Code (optional, verified only)</label>
+                    <input name="huid_code" type="text" maxlength="20" placeholder="Leave blank if unverified">
                 </div>
                 <div class="field-group">
                     <label>Description (English)</label>

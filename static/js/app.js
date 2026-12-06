@@ -89,15 +89,21 @@
     let currentCat = "all";
     const searchInput = document.getElementById("catalog-search");
     const metalSelect = document.getElementById("catalog-metal");
+    const availSelect = document.getElementById("catalog-availability");
+    const sortSelect = document.getElementById("catalog-sort");
     const productGrid = document.getElementById("product-grid");
 
     async function reloadCatalog() {
         if (!productGrid) return;
         const q = searchInput ? searchInput.value.trim() : "";
         const metal = metalSelect ? metalSelect.value : "all";
+        const stockStatus = availSelect ? availSelect.value : "all";
+        const sortBy = sortSelect ? sortSelect.value : "featured";
         const params = new URLSearchParams({
             category: currentCat,
             metal: metal,
+            stock_status: stockStatus,
+            sort: sortBy,
             q: q,
             lang: LANG,
         });
@@ -108,19 +114,33 @@
             productGrid.innerHTML = `<p style="grid-column:1/-1;">${LANG === "kn" ? "ಯಾವುದೇ ಆಭರಣ ಕಂಡುಬಂದಿಲ್ಲ." : "No ornaments matched your filter."}</p>`;
             return;
         }
+        const stockLabels = T.stock_labels || {
+            in_stock: "In Stock",
+            made_to_order: "Made to Order",
+            out_of_stock: "Out of Stock",
+            sample_design: "Sample Design",
+        };
         productGrid.innerHTML = items
             .map((p) => {
                 const name = LANG === "kn" ? p.name_kn : p.name_en;
                 const desc = LANG === "kn" ? p.desc_kn : p.desc_en;
+                const st = p.stock_status || "in_stock";
+                const stockText = stockLabels[st] || st;
+                const isOutOfStock = st === "out_of_stock";
+                const slugPath = p.slug ? `/product/${encodeURIComponent(p.slug)}` : "#order-catalog";
                 return `
-                <div class="product-card" data-id="${p.id}">
+                <div class="product-card" data-id="${p.id}" data-stock="${esc(st)}">
                     <div class="product-img-wrap">
                         <span class="metal-badge">${esc(p.metal)}</span>
-                        <img loading="lazy" src="${esc(p.image_url)}" alt="${esc(name)}">
+                        <span class="stock-pill stock-${esc(st)}">${esc(stockText)}</span>
+                        <a href="${slugPath}" class="product-img-link">
+                            <img loading="lazy" src="${esc(p.image_url)}" alt="${esc(name)}">
+                        </a>
                     </div>
                     <div class="product-body">
-                        <h3>${esc(name)}</h3>
+                        <h3><a href="${slugPath}" class="product-title-link">${esc(name)}</a></h3>
                         <p class="product-desc">${esc(desc)}</p>
+                        <a class="product-detail-link" href="${slugPath}">${esc(T.view_details || "View Details")} &rarr;</a>
                         <div class="product-footer">
                             <div class="price-breakdown">
                                 <div class="price-row"><span>${esc(T.weight_label)}</span><span>${p.weight_grams} g</span></div>
@@ -130,12 +150,13 @@
                             </div>
                             <div class="product-actions">
                                 <button type="button" class="button-solid add-cart-btn"
+                                    ${isOutOfStock ? "disabled" : ""}
                                     data-id="${p.id}"
                                     data-name="${esc(name)}"
                                     data-metal="${esc(p.metal)}"
                                     data-weight="${p.weight_grams}"
                                     data-price="${p.estimated_total}">
-                                    ${esc(T.add_to_cart)}
+                                    ${esc(isOutOfStock ? stockText : T.add_to_cart)}
                                 </button>
                                 ${window.IS_LOGGED_IN
                                     ? `<a class="button-outline-red" href="${esc(p.wa_order_url || 'https://wa.me/919980084378')}" target="_blank" rel="noopener">${LANG === "kn" ? "WhatsApp ನಲ್ಲಿ ಆರ್ಡರ್ ಮಾಡಿ" : "Order on WhatsApp"}</a>`
@@ -193,6 +214,8 @@
         });
     }
     if (metalSelect) metalSelect.addEventListener("change", () => reloadCatalog());
+    if (availSelect) availSelect.addEventListener("change", () => reloadCatalog());
+    if (sortSelect) sortSelect.addEventListener("change", () => reloadCatalog());
 
     // 5. Cart State & Checkout
     function getCart() {

@@ -179,6 +179,19 @@
                     <option value="24K Gold">24K Gold</option>
                     <option value="925 Silver">925 Silver</option>
                 </select>
+                <select id="catalog-availability" aria-label="Availability">
+                    <option value="all">{{ t.filter_all_avail }}</option>
+                    <option value="in_stock">{{ t.stock_labels.in_stock }}</option>
+                    <option value="made_to_order">{{ t.stock_labels.made_to_order }}</option>
+                    <option value="sample_design">{{ t.stock_labels.sample_design }}</option>
+                    <option value="out_of_stock">{{ t.stock_labels.out_of_stock }}</option>
+                </select>
+                <select id="catalog-sort" aria-label="Sort">
+                    <option value="featured">{{ t.sort_featured }}</option>
+                    <option value="price_asc">{{ t.sort_price_asc }}</option>
+                    <option value="price_desc">{{ t.sort_price_desc }}</option>
+                    <option value="newest">{{ t.sort_newest }}</option>
+                </select>
             </div>
             <div class="category-tabs" id="category-tabs">
                 {% for c in categories %}
@@ -191,14 +204,19 @@
 
         <div class="product-grid" id="product-grid">
             {% for p in products %}
-            <div class="product-card" data-id="{{ p.id }}" data-cat="{{ p.category }}" data-metal="{{ p.metal }}">
+            {% set st = p.stock_status or 'in_stock' %}
+            <div class="product-card" data-id="{{ p.id }}" data-cat="{{ p.category }}" data-metal="{{ p.metal }}" data-stock="{{ st }}">
                 <div class="product-img-wrap">
                     <span class="metal-badge">{{ p.metal }}</span>
-                    <img loading="lazy" src="{{ p.image_url }}" alt="{{ p.name_kn if lang == 'kn' else p.name_en }}">
+                    <span class="stock-pill stock-{{ st }}">{{ t.stock_labels.get(st, 'In Stock') }}</span>
+                    <a href="/product/{{ p.slug }}" class="product-img-link">
+                        <img loading="lazy" src="{{ p.image_url }}" alt="{{ p.name_kn if lang == 'kn' else p.name_en }}">
+                    </a>
                 </div>
                 <div class="product-body">
-                    <h3>{{ p.name_kn if lang == 'kn' else p.name_en }}</h3>
+                    <h3><a href="/product/{{ p.slug }}" class="product-title-link">{{ p.name_kn if lang == 'kn' else p.name_en }}</a></h3>
                     <p class="product-desc">{{ p.desc_kn if lang == 'kn' else p.desc_en }}</p>
+                    <a class="product-detail-link" href="/product/{{ p.slug }}">{{ t.view_details }} &rarr;</a>
                     <div class="product-footer">
                         <div class="price-breakdown">
                             <div class="price-row"><span>{{ t.weight_label }}</span><span>{{ p.weight_grams }} g</span></div>
@@ -208,12 +226,13 @@
                         </div>
                         <div class="product-actions">
                             <button type="button" class="button-solid add-cart-btn"
+                                    {% if st == 'out_of_stock' %}disabled{% endif %}
                                     data-id="{{ p.id }}"
                                     data-name="{{ p.name_kn if lang == 'kn' else p.name_en }}"
                                     data-metal="{{ p.metal }}"
                                     data-weight="{{ p.weight_grams }}"
                                     data-price="{{ p.estimated_total }}">
-                                {{ t.add_to_cart }}
+                                {{ t.stock_labels.out_of_stock if st == 'out_of_stock' else t.add_to_cart }}
                             </button>
                             {% if request.state.user %}
                             <a class="button-outline-red"
@@ -231,6 +250,7 @@
             </div>
             {% endfor %}
         </div>
+        <p class="estimate-note" style="text-align:center; margin-top: 1em;">{{ t.estimate_disclaimer }}</p>
 
         <!-- CART & ACCOUNT-VERIFIED CHECKOUT -->
         <div class="panel-box" id="cart-section">
@@ -243,6 +263,7 @@
             </div>
             <div id="cart-total-row" style="display:none; font-size: 1em; font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif; margin: 1em 0; color: #fa2044;">
                 {{ t.est_total_label }} <span id="cart-total-val">₹0</span>
+                <span class="estimate-note" style="display:block; margin-top:0.25em; font-weight:normal;">{{ t.estimate_disclaimer }}</span>
             </div>
 
             {% if request.state.user %}
@@ -433,5 +454,27 @@
         <img loading="lazy" src="/static/images/workshop-craft.jpg" alt="Umesh Pattar Goldsmith Workshop">
     </div>
 </section>
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "JewelryStore",
+  "name": "Kalikadevi Jewelers",
+  "url": "https://kalikadevigold.dpdns.org/",
+  "telephone": "+91-9980084378",
+  "founder": {
+    "@type": "Person",
+    "name": "Umesh Pattar"
+  },
+  "address": {
+    "@type": "PostalAddress",
+    "streetAddress": "Kokatnur",
+    "addressLocality": "Sindagi",
+    "addressRegion": "Karnataka",
+    "postalCode": "586115",
+    "addressCountry": "IN"
+  }
+}
+</script>
 
 {% endblock %}

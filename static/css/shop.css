@@ -196,11 +196,83 @@ body.dark-mode .product-card {
   position: absolute;
   top: 0.6em;
   left: 0.6em;
+  z-index: 2;
   background: var(--primary);
   color: #fff !important;
   font-size: 0.65em;
   font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
   padding: 0.25em 0.6em;
+}
+
+.stock-pill {
+  position: absolute;
+  top: 0.6em;
+  right: 0.6em;
+  z-index: 2;
+  background: rgba(18, 18, 18, 0.85);
+  color: #fff;
+  font-size: 0.62em;
+  font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+  padding: 0.25em 0.55em;
+  border-radius: 0.2em;
+}
+
+.stock-in_stock {
+  background: #147a3e;
+}
+
+.stock-made_to_order {
+  background: #8a5600;
+}
+
+.stock-sample_design {
+  background: #2f558c;
+}
+
+.stock-out_of_stock {
+  background: #555;
+}
+
+.product-img-link {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.product-title-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.product-title-link:hover {
+  color: var(--primary);
+}
+
+.product-detail-link {
+  display: inline-block;
+  font-size: 0.72em;
+  font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+  color: var(--primary);
+  text-decoration: none;
+}
+
+.product-detail-link:hover {
+  text-decoration: underline;
+}
+
+.estimate-note {
+  font-size: 0.72em;
+  color: #555;
+  line-height: 1.4;
+}
+
+body.dark-mode .estimate-note {
+  color: #bbb;
+}
+
+.add-cart-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
 }
 
 .product-body {
@@ -916,5 +988,33 @@ body:not(.dark-mode) .copy-upi-btn {
   }
   .floating-cart-bar {
     max-width: calc(100vw - 76px);
+  }
+}
+
+.product-detail-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) 1.25fr;
+  gap: 1.8em;
+  align-items: start;
+}
+
+.product-detail-media {
+  position: relative;
+  border-radius: 0.25em;
+  overflow: hidden;
+  background: #111;
+  aspect-ratio: 4 / 3;
+}
+
+.product-detail-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+@media (max-width: 768px) {
+  .product-detail-grid {
+    grid-template-columns: 1fr;
   }
 }

@@ -4,9 +4,15 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{ t.brand }} | Kokatnur, Sindagi, Vijaypura</title>
+    <title>{{ page_title or (t.brand ~ ' | Kokatnur, Sindagi, Vijaypura') }}</title>
     <meta name="description"
-        content="Kalikadevi Jewelers - Traditional Goldsmiths, Gold & Silver Ornaments, Custom Jewellery & Repair in Kokatnur, Tq Sindagi, Dist Vijaypura 586115. Owner: Umesh Pattar.">
+        content="{{ page_description or 'Kalikadevi Jewelers - Traditional Goldsmiths, Gold & Silver Ornaments, Custom Jewellery & Repair in Kokatnur, Tq Sindagi, Dist Vijaypura 586115. Owner: Umesh Pattar.' }}">
+    <link rel="canonical" href="{{ canonical_url or ('https://kalikadevigold.dpdns.org' ~ request.url.path) }}">
+    <meta property="og:title" content="{{ page_title or (t.brand ~ ' | Kokatnur') }}">
+    <meta property="og:description" content="{{ page_description or '24K/22K Gold, 925 Silver Ornaments, Custom Jewellery & Repair in Kokatnur by Umesh Pattar.' }}">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="{{ canonical_url or ('https://kalikadevigold.dpdns.org' ~ request.url.path) }}">
+    <meta property="og:image" content="{{ og_image or 'https://kalikadevigold.dpdns.org/static/images/app-icon-512.png' }}">
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -14,12 +20,12 @@
         href="https://fonts.googleapis.com/css2?family=Noto+Sans+Kannada:wght@400;700&family=Roboto:wght@400;700&display=swap"
         rel="stylesheet">
 
-    <link rel="stylesheet" href="/static/css/animations.css?v=20261205e">
-    <link rel="stylesheet" href="/static/css/root.css?v=20261205e">
-    <link rel="stylesheet" href="/static/css/local.css?v=20261205e">
-    <link rel="stylesheet" href="/static/css/grid.css?v=20261205e">
-    <link rel="stylesheet" href="/static/css/dark.css?v=20261205e">
-    <link rel="stylesheet" href="/static/css/shop.css?v=20261205e">
+    <link rel="stylesheet" href="/static/css/animations.css?v=20261206a">
+    <link rel="stylesheet" href="/static/css/root.css?v=20261206a">
+    <link rel="stylesheet" href="/static/css/local.css?v=20261206a">
+    <link rel="stylesheet" href="/static/css/grid.css?v=20261206a">
+    <link rel="stylesheet" href="/static/css/dark.css?v=20261206a">
+    <link rel="stylesheet" href="/static/css/shop.css?v=20261206a">
     <link rel="manifest" href="/manifest.webmanifest">
     <meta name="theme-color" content="#121212">
     <meta name="mobile-web-app-capable" content="yes">
@@ -105,6 +111,7 @@
                 <li><a href="/#services">{{ t.nav_services }}</a></li>
                 <li><a href="/#order-catalog">{{ t.nav_order }}</a></li>
                 <li><a href="/track">{{ t.nav_track }}</a></li>
+                <li><a href="/policies">{{ t.nav_policies }}</a></li>
                 <li><a href="/admin">{{ t.nav_admin }}</a></li>
             </ul>
             <div class="content">
@@ -170,7 +177,7 @@
         window.T = {{ t | tojson }};
         window.CATEGORIES = {{ categories | tojson }};
     </script>
-    <script defer src="/static/js/app.js?v=20261205e"></script>
+    <script defer src="/static/js/app.js?v=20261206a"></script>
     {% block scripts %}{% endblock %}
 </body>
 

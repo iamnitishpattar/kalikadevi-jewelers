@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block content %}
+<section id="hero" style="min-height: 21em; padding-bottom: 5em;">
+    <div aria-hidden="true" id="dark"></div>
+    <div class="container hero-content">
+        <div class="heroText">
+            <h1 id="home-h">{{ t.nav_policies }}</h1>
+            <h2>{{ 'Kalikadevi Jewelers • Kokatnur, Karnataka 586115' if lang == 'en' else 'ಕಾಳಿಕಾದೇವಿ ಜ್ಯುವೆಲರ್ಸ್ • ಕೊಕಟನೂರು, ಕರ್ನಾಟಕ 586115' }}</h2>
+        </div>
+    </div>
+    <div aria-hidden="true" class="white-clip"></div>
+    <div aria-hidden="true" class="red-clip"></div>
+</section>
+
+<section class="standard" style="padding-top: 2em;">
+    <div class="container">
+        <div class="panel-box">
+            <h2>{{ '1. Privacy Notice' if lang == 'en' else '1. ಗೌಪ್ಯತಾ ನೀತಿ' }}</h2>
+            <p style="font-size:0.85em; line-height:1.6;">
+                {% if lang == 'kn' %}
+                ನಿಮ್ಮ ಆರ್ಡರ್ ಅಥವಾ ರಿಪೇರಿ ಸೇವೆಯನ್ನು ಪೂರೈಸಲು ಅಗತ್ಯವಿರುವ ಹೆಸರು, 10-ಅಂಕಿಯ ಮೊಬೈಲ್ ಸಂಖ್ಯೆ, ಇಮೇಲ್ (ಪಾಸ್‌ವರ್ಡ್ ರಿಸೆಟ್/OTP ಗಾಗಿ) ಮತ್ತು ಗ್ರಾಮ/ವಿಳಾಸವನ್ನು ಮಾತ್ರ ನಾವು ಸಂಗ್ರಹಿಸುತ್ತೇವೆ. ನಾವು ಯಾವುದೇ ಕಾರ್ಡ್/ಬ್ಯಾಂಕ್ ವಿವರಗಳನ್ನು ಸಂಗ್ರಹಿಸುವುದಿಲ್ಲ ಮತ್ತು ನಿಮ್ಮ ಮಾಹಿತಿಯನ್ನು ಮಾರಾಟ ಮಾಡುವುದಿಲ್ಲ. ನಿಮ್ಮ ವಿವರಗಳನ್ನು ಸರಿಪಡಿಸಲು ಅಥವಾ ಖಾತೆ ತೆಗೆದುಹಾಕಲು <strong>+91 99800 84378</strong> ಗೆ ಸಂಪರ್ಕಿಸಿ.
+                {% else %}
+                We collect only the information needed to fulfill your ornament or repair request: your full name, 10-digit mobile number, optional email (for OTP/password reset), and village/delivery address. We never store bank or card credentials, and never sell or share your personal details for third-party marketing. Contact <strong>+91 99800 84378</strong> (Umesh Pattar) anytime to update or delete your account details.
+                {% endif %}
+            </p>
+        </div>
+
+        <div class="panel-box">
+            <h2>{{ '2. Estimates, Weight & Final Billing Policy' if lang == 'en' else '2. ಅಂದಾಜು ಬೆಲೆ ಮತ್ತು ಅಂತಿಮ ಬಿಲ್ ನಿಯಮ' }}</h2>
+            <p style="font-size:0.85em; line-height:1.6;">
+                {% if lang == 'kn' %}
+                ವೆಬ್‌ಸೈಟ್‌ನಲ್ಲಿ ತೋರಿಸಲಾದ ಎಲ್ಲಾ ಬೆಲೆಗಳು ಲೈವ್ ಚಿನ್ನ/ಬೆಳ್ಳಿ ದರದ ಆಧಾರದ ಮೇಲೆ <strong>ಅಂದಾಜು ಮೊತ್ತ ಮಾತ್ರ</strong>. ಅಂತಿಮ ತೂಕ, ಕಲ್ಲುಗಳ ತೂಕ (ಇದ್ದರೆ), ತಯಾರಿಕೆ ಶುಲ್ಕ ಮತ್ತು ಅನ್ವಯವಾಗುವ ತೆರಿಗೆಗಳನ್ನು ಅಂಗಡಿಯಲ್ಲಿ ಉಮೇಶ್ ಪತ್ತಾರ್ ಅವರು ಪರಿಶೀಲಿಸಿದ ನಂತರವೇ ಅಂತಿಮ ಬಿಲ್ ದೃಢೀಕರಿಸಲಾಗುತ್ತದೆ.
+                {% else %}
+                All catalogue and calculator prices shown online are <strong>indicative estimates only</strong> based on the displayed bullion rate snapshot. Final price, exact scale weight, stone/wastage adjustments (if any), and applicable taxes are confirmed directly by Kalikadevi Jewelers before billing.
+                {% endif %}
+            </p>
+        </div>
+
+        <div class="panel-box">
+            <h2>{{ '3. Shop Pickup, Delivery & Cancellations' if lang == 'en' else '3. ಅಂಗಡಿ ಪಿಕಪ್, ವಿತರಣೆ ಮತ್ತು ರದ್ದತಿ' }}</h2>
+            <p style="font-size:0.85em; line-height:1.6;">
+                {% if lang == 'kn' %}
+                ಆರ್ಡರ್ ಮಾಡಿದ ಆಭರಣಗಳನ್ನು ಕೊಕಟನೂರು ಅಂಗಡಿಯಲ್ಲಿ ಪಡೆಯಬಹುದು ಅಥವಾ ಸ್ಥಳೀಯವಾಗಿ (ಕೊಕಟನೂರು / ಸಿಂದಗಿ) ಚರ್ಚಿಸಿ ಪಡೆಯಬಹುದು. ಕಸ್ಟಮ್ ಆಭರಣ ಮತ್ತು ರಿಪೇರಿ ಕೆಲಸ ಪ್ರಾರಂಭವಾಗುವ ಮೊದಲು ಮಾತ್ರ ರದ್ದುಗೊಳಿಸಬಹುದು. ಅಂಗಡಿ ಸಮಯ ಮತ್ತು ಭೇಟಿಗಾಗಿ <strong>+91 99800 84378</strong> ಗೆ ಕರೆ ಮಾಡಿ.
+                {% else %}
+                Ready ornaments can be picked up at Kalikadevi Jewelers, Kokatnur, or coordinated for local Kokatnur/Sindagi delivery after owner confirmation. Standard orders may be cancelled prior to confirmation; custom-made designs cannot be cancelled once crafting has started. Please call <strong>+91 99800 84378</strong> before visiting to confirm daily shop timings.
+                {% endif %}
+            </p>
+        </div>
+
+        <div class="panel-box">
+            <h2>{{ '4. Frequently Asked Questions (FAQ)' if lang == 'en' else '4. ಸಾಮಾನ್ಯ ಪ್ರಶ್ನೆಗಳು (FAQ)' }}</h2>
+            <p style="font-size:0.85em; line-height:1.6;">
+                <strong>{{ 'How do I track my order or repair?' if lang == 'en' else 'ನನ್ನ ಆರ್ಡರ್ ಅಥವಾ ರಿಪೇರಿಯನ್ನು ಹೇಗೆ ಪರಿಶೀಲಿಸುವುದು?' }}</strong><br>
+                {{ 'Visit Track Order or log in to My Account using your Order ID (e.g. KJ-1001) or registered 10-digit mobile number.' if lang == 'en' else 'ಆರ್ಡರ್ ಟ್ರ್ಯಾಕ್ ಪುಟಕ್ಕೆ ಭೇಟಿ ನೀಡಿ ಅಥವಾ ನಿಮ್ಮ ಖಾತೆಗೆ ಲಾಗಿನ್ ಆಗಿ ಆರ್ಡರ್ ಸಂಖ್ಯೆ / 10-ಅಂಕಿಯ ಮೊಬೈಲ್ ಸಂಖ್ಯೆಯಿಂದ ಪರಿಶೀಲಿಸಿ.' }}
+            </p>
+        </div>
+    </div>
+</section>
+{% endblock %}

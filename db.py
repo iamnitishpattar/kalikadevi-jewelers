@@ -1,4 +1,4 @@
-﻿import json
+import json
 import os
 import queue
 import re
@@ -8,6 +8,7 @@ import threading
 import time
 import urllib.parse
 from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Optional
 
@@ -253,6 +254,41 @@ _INDEX_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS idx_whatsapp_logs_created_at ON whatsapp_logs (created_at)",
 ]
 
+ALLOWED_STOCK_STATUSES = {"in_stock", "made_to_order", "out_of_stock", "sample_design"}
+
+
+def _ensure_product_columns(conn, cur) -> None:
+    """Safely migrate existing SQLite / PostgreSQL databases with Sprint 1 product fields."""
+    cur.execute("SELECT value FROM settings WHERE key = 'schema_product_cols_v1'")
+    row = cur.fetchone()
+    if row and row[0] == "1":
+        return
+
+    new_cols = [
+        ("stock_status", "TEXT NOT NULL DEFAULT 'in_stock'"),
+        ("net_weight_grams", "REAL"),
+        ("huid_code", "TEXT NOT NULL DEFAULT ''"),
+        ("is_archived", "INTEGER NOT NULL DEFAULT 0"),
+        ("updated_at", "TEXT NOT NULL DEFAULT ''"),
+    ]
+    if IS_POSTGRES:
+        for col_name, col_def in new_cols:
+            cur.execute(f"ALTER TABLE products ADD COLUMN IF NOT EXISTS {col_name} {col_def}")
+    else:
+        existing_cols = {r[1] for r in cur.execute("PRAGMA table_info(products)").fetchall()}
+        for col_name, col_def in new_cols:
+            if col_name not in existing_cols:
+                cur.execute(f"ALTER TABLE products ADD COLUMN {col_name} {col_def}")
+
+    cur.execute("UPDATE products SET stock_status = 'out_of_stock' WHERE in_stock = 0 AND stock_status = 'in_stock'")
+    cur.execute("SELECT COUNT(*) FROM settings WHERE key = 'schema_product_cols_v1'")
+    if cur.fetchone()[0]:
+        cur.execute("UPDATE settings SET value = '1' WHERE key = 'schema_product_cols_v1'")
+    else:
+        cur.execute("INSERT INTO settings (key, value) VALUES ('schema_product_cols_v1', '1')")
+    conn.commit()
+    invalidate_cache()
+
 
 def _ensure_indexes(conn, cur) -> None:
     """Create secondary query indexes once on existing databases without repeating DDL."""
@@ -291,6 +327,7 @@ def _init_db_locked() -> None:
         if r_cnt > 0 and p_cnt > 0:
             _sync_dedicated_product_images(conn, cur)
             _ensure_indexes(conn, cur)
+            _ensure_product_columns(conn, cur)
             conn.close()
             return
     except Exception:
@@ -331,6 +368,11 @@ def _init_db_locked() -> None:
             image_url TEXT NOT NULL,
             in_stock INTEGER NOT NULL DEFAULT 1,
             featured INTEGER NOT NULL DEFAULT 0,
+            stock_status TEXT NOT NULL DEFAULT 'in_stock',
+            net_weight_grams REAL,
+            huid_code TEXT NOT NULL DEFAULT '',
+            is_archived INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL
         )
         """,
@@ -446,6 +488,7 @@ def _init_db_locked() -> None:
     for stmt in statements:
         cur.execute(stmt)
     _ensure_indexes(conn, cur)
+    _ensure_product_columns(conn, cur)
 
     # Seed initial rates if missing
     cur.execute("SELECT COUNT(*) FROM rates WHERE id = 1")
@@ -648,26 +691,27 @@ def _init_db_locked() -> None:
 
 
 def calculate_item_price(product: dict, rates: dict) -> dict:
-    metal = product["metal"]
-    weight = float(product["weight_grams"])
-    making = float(product["making_charge"])
+    """Calculate gold/silver price estimate using exact Decimal arithmetic (no float drift)."""
+    metal = str(product["metal"])
+    weight_d = Decimal(str(product["weight_grams"]))
+    making_d = Decimal(str(product["making_charge"]))
 
     if "24K" in metal:
-        rate_per_gram = float(rates["gold_24k_10g"]) / 10.0
+        rate_per_gram = Decimal(str(rates["gold_24k_10g"])) / Decimal("10")
     elif "18K" in metal:
-        rate_per_gram = float(rates["gold_18k_10g"]) / 10.0
+        rate_per_gram = Decimal(str(rates["gold_18k_10g"])) / Decimal("10")
     elif "Silver" in metal:
-        rate_per_gram = float(rates["silver_1kg"]) / 1000.0
+        rate_per_gram = Decimal(str(rates["silver_1kg"])) / Decimal("1000")
     else:
-        # Default 22K Gold
-        rate_per_gram = float(rates["gold_22k_10g"]) / 10.0
+        rate_per_gram = Decimal(str(rates["gold_22k_10g"])) / Decimal("10")
 
-    metal_value = round(weight * rate_per_gram)
-    estimated_total = round(metal_value + making)
+    metal_value_d = (weight_d * rate_per_gram).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    making_round_d = making_d.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    estimated_total = int(metal_value_d + making_round_d)
     return {
-        "rate_per_gram": round(rate_per_gram, 2),
-        "metal_value": metal_value,
-        "making_charge": round(making),
+        "rate_per_gram": float(rate_per_gram.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
+        "metal_value": int(metal_value_d),
+        "making_charge": int(making_round_d),
         "estimated_total": estimated_total,
     }
 
@@ -716,43 +760,85 @@ def list_products(
     metal: str | None = None,
     query: str | None = None,
     rates: dict | None = None,
+    stock_status: str | None = None,
+    sort: str = "featured",
+    include_archived: bool = False,
 ) -> list[dict]:
     rates = rates or get_rates()
     now = time.monotonic()
-    if not category or category == "all":
-        if (not metal or metal == "all") and not query:
-            if _CACHE["products"] is not None and (now - _CACHE["products_ts"]) < CACHE_TTL:
-                cached = [dict(r) for r in _CACHE["products"]]
-                for r in cached:
-                    r.update(calculate_item_price(r, rates))
-                return cached
+    is_default_list = (
+        (not category or category == "all")
+        and (not metal or metal == "all")
+        and not query
+        and (not stock_status or stock_status == "all")
+        and sort == "featured"
+        and not include_archived
+    )
+    if is_default_list and _CACHE["products"] is not None and (now - _CACHE["products_ts"]) < CACHE_TTL:
+        cached = [dict(r) for r in _CACHE["products"]]
+        for r in cached:
+            r.update(calculate_item_price(r, rates))
+        return cached
 
     conn = get_conn()
     try:
         sql = "SELECT * FROM products WHERE 1=1"
         params: list = []
+        if not include_archived:
+            sql += " AND COALESCE(is_archived, 0) = 0"
         if category and category != "all":
             sql += " AND category = ?"
             params.append(category)
         if metal and metal != "all":
             sql += " AND metal LIKE ?"
             params.append(f"%{metal}%")
+        if stock_status and stock_status != "all":
+            sql += " AND stock_status = ?"
+            params.append(stock_status)
         if query:
             sql += " AND (name_en LIKE ? OR name_kn LIKE ? OR desc_en LIKE ? OR desc_kn LIKE ?)"
             q = f"%{query}%"
             params.extend([q, q, q, q])
-        sql += " ORDER BY featured DESC, id ASC"
+        if sort == "newest":
+            sql += " ORDER BY id DESC"
+        else:
+            sql += " ORDER BY featured DESC, id ASC"
         rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
     finally:
         conn.close()
 
-    if (not category or category == "all") and (not metal or metal == "all") and not query:
+    if is_default_list:
         _CACHE["products"] = [dict(r) for r in rows]
         _CACHE["products_ts"] = now
 
     for r in rows:
+        if not r.get("stock_status"):
+            r["stock_status"] = "in_stock" if r.get("in_stock", 1) else "out_of_stock"
         r.update(calculate_item_price(r, rates))
+    if sort == "price_asc":
+        rows.sort(key=lambda item: item["estimated_total"])
+    elif sort == "price_desc":
+        rows.sort(key=lambda item: item["estimated_total"], reverse=True)
     return rows
+
+
+def get_product_by_slug(slug: str, rates: dict | None = None) -> dict | None:
+    rates = rates or get_rates()
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            "SELECT * FROM products WHERE slug = ? AND COALESCE(is_archived, 0) = 0",
+            ((slug or "").strip()[:160],),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return None
+    d = dict(row)
+    if not d.get("stock_status"):
+        d["stock_status"] = "in_stock" if d.get("in_stock", 1) else "out_of_stock"
+    d.update(calculate_item_price(d, rates))
+    return d
 
 
 def get_product(product_id: int) -> dict | None:
@@ -765,6 +851,8 @@ def get_product(product_id: int) -> dict | None:
     if not row:
         return None
     d = dict(row)
+    if not d.get("stock_status"):
+        d["stock_status"] = "in_stock" if d.get("in_stock", 1) else "out_of_stock"
     d.update(calculate_item_price(d, rates))
     return d
 
@@ -792,14 +880,14 @@ def create_order(
 ) -> dict:
     rates = get_rates()
     enriched_items = []
-    total = 0.0
+    total_dec = Decimal("0")
     for item in items:
         prod = get_product(int(item["product_id"]))
-        if not prod:
+        if not prod or prod.get("is_archived") or prod.get("stock_status") == "out_of_stock" or not prod.get("in_stock", 1):
             continue
         qty = max(1, int(item.get("quantity", 1)))
-        line_total = prod["estimated_total"] * qty
-        total += line_total
+        line_total = int(Decimal(str(prod["estimated_total"])) * Decimal(qty))
+        total_dec += Decimal(line_total)
         enriched_items.append(
             {
                 "product_id": prod["id"],
@@ -814,7 +902,8 @@ def create_order(
         )
 
     if not enriched_items:
-        raise ValueError("No valid ornaments in cart")
+        raise ValueError("No valid available ornaments in cart")
+    total = int(total_dec)
 
     ts = now_str()
     for attempt in range(6):
@@ -997,6 +1086,190 @@ def track_by_query(q: str) -> dict:
 
     return {"orders": orders, "repairs": repairs}
 
+
+
+def restore_backup_data(backup_data: dict) -> dict:
+    """
+    Restore an exported JSON backup into the active database idempotently.
+    Restored user rows use a non-loginable sentinel hash requiring email password reset.
+    """
+    if not isinstance(backup_data, dict):
+        raise ValueError("Invalid backup payload")
+    init_db()
+    conn = get_conn()
+    counts = {"products": 0, "orders": 0, "custom_repairs": 0, "users": 0}
+    try:
+        rates = backup_data.get("rates")
+        if isinstance(rates, dict):
+            conn.execute(
+                """
+                UPDATE rates
+                SET gold_24k_10g = ?, gold_22k_10g = ?, gold_18k_10g = ?, silver_1kg = ?,
+                    source = ?, is_manual_override = ?, updated_at = ?
+                WHERE id = 1
+                """,
+                (
+                    float(rates["gold_24k_10g"]),
+                    float(rates["gold_22k_10g"]),
+                    float(rates["gold_18k_10g"]),
+                    float(rates["silver_1kg"]),
+                    str(rates.get("source") or "Restored Backup"),
+                    int(rates.get("is_manual_override") or 0),
+                    str(rates.get("updated_at") or now_str()),
+                ),
+            )
+
+        for p in backup_data.get("products") or []:
+            slug = str(p.get("slug") or "").strip()
+            if not slug:
+                continue
+            existing = conn.execute("SELECT id FROM products WHERE slug = ?", (slug,)).fetchone()
+            if existing:
+                conn.execute(
+                    """
+                    UPDATE products
+                    SET category = ?, metal = ?, name_en = ?, name_kn = ?, desc_en = ?, desc_kn = ?,
+                        weight_grams = ?, making_charge = ?, image_url = ?, in_stock = ?, featured = ?
+                    WHERE slug = ?
+                    """,
+                    (
+                        p["category"],
+                        p["metal"],
+                        p["name_en"],
+                        p["name_kn"],
+                        p.get("desc_en", ""),
+                        p.get("desc_kn", ""),
+                        float(p["weight_grams"]),
+                        float(p["making_charge"]),
+                        p["image_url"],
+                        int(p.get("in_stock", 1)),
+                        int(p.get("featured", 0)),
+                        slug,
+                    ),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO products (
+                        slug, category, metal, name_en, name_kn, desc_en, desc_kn,
+                        weight_grams, making_charge, image_url, in_stock, featured, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        slug,
+                        p["category"],
+                        p["metal"],
+                        p["name_en"],
+                        p["name_kn"],
+                        p.get("desc_en", ""),
+                        p.get("desc_kn", ""),
+                        float(p["weight_grams"]),
+                        float(p["making_charge"]),
+                        p["image_url"],
+                        int(p.get("in_stock", 1)),
+                        int(p.get("featured", 0)),
+                        str(p.get("created_at") or now_str()),
+                    ),
+                )
+            counts["products"] += 1
+
+        for u in backup_data.get("users") or []:
+            phone = str(u.get("phone") or "").strip()
+            if not phone:
+                continue
+            existing_u = conn.execute("SELECT id FROM users WHERE phone = ?", (phone,)).fetchone()
+            if not existing_u:
+                conn.execute(
+                    """
+                    INSERT INTO users (
+                        full_name, phone, email, village_address, password_hash, email_verified, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(u.get("full_name") or "Customer"),
+                        phone,
+                        u.get("email"),
+                        str(u.get("village_address") or ""),
+                        "!RESTORED_RESET_REQUIRED",
+                        int(u.get("email_verified") or 0),
+                        str(u.get("created_at") or now_str()),
+                    ),
+                )
+                counts["users"] += 1
+
+        for o in backup_data.get("orders") or []:
+            code = str(o.get("order_code") or "").strip()
+            if not code:
+                continue
+            existing_o = conn.execute("SELECT id FROM orders WHERE order_code = ?", (code,)).fetchone()
+            if not existing_o:
+                conn.execute(
+                    """
+                    INSERT INTO orders (
+                        order_code, customer_name, phone, village_address, payment_mode, delivery_mode,
+                        advance_amount, advance_ref, items_json, estimated_total,
+                        gold_22k_rate_snapshot, silver_1g_rate_snapshot, notes, status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        code,
+                        o["customer_name"],
+                        o["phone"],
+                        o["village_address"],
+                        o["payment_mode"],
+                        o["delivery_mode"],
+                        float(o.get("advance_amount") or 0),
+                        str(o.get("advance_ref") or ""),
+                        str(o.get("items_json") or "[]"),
+                        float(o["estimated_total"]),
+                        float(o["gold_22k_rate_snapshot"]),
+                        float(o["silver_1g_rate_snapshot"]),
+                        str(o.get("notes") or ""),
+                        str(o.get("status") or "pending"),
+                        str(o.get("created_at") or now_str()),
+                        str(o.get("updated_at") or now_str()),
+                    ),
+                )
+                counts["orders"] += 1
+
+        for r in backup_data.get("custom_repairs") or []:
+            rcode = str(r.get("request_code") or "").strip()
+            if not rcode:
+                continue
+            existing_r = conn.execute("SELECT id FROM custom_repairs WHERE request_code = ?", (rcode,)).fetchone()
+            if not existing_r:
+                conn.execute(
+                    """
+                    INSERT INTO custom_repairs (
+                        request_code, request_type, customer_name, phone, village_address,
+                        ornament_type, metal, approx_weight, payment_mode, description, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        rcode,
+                        r["request_type"],
+                        r["customer_name"],
+                        r["phone"],
+                        r["village_address"],
+                        r["ornament_type"],
+                        r["metal"],
+                        str(r.get("approx_weight") or ""),
+                        str(r.get("payment_mode") or "pay_at_shop"),
+                        str(r.get("description") or ""),
+                        str(r.get("status") or "pending"),
+                        str(r.get("created_at") or now_str()),
+                    ),
+                )
+                counts["custom_repairs"] += 1
+
+        conn.commit()
+        invalidate_cache()
+        return counts
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def log_whatsapp(ref_code: str, recipient_role: str, phone: str, mode: str, status: str, detail: str = "") -> None:
