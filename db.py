@@ -790,15 +790,15 @@ def list_products(
             sql += " AND category = ?"
             params.append(category)
         if metal and metal != "all":
-            sql += " AND metal LIKE ?"
+            sql += " AND LOWER(metal) LIKE LOWER(?)"
             params.append(f"%{metal}%")
         if stock_status and stock_status != "all":
             sql += " AND stock_status = ?"
             params.append(stock_status)
         if query:
-            sql += " AND (name_en LIKE ? OR name_kn LIKE ? OR desc_en LIKE ? OR desc_kn LIKE ?)"
+            sql += " AND (LOWER(name_en) LIKE LOWER(?) OR LOWER(name_kn) LIKE LOWER(?) OR LOWER(desc_en) LIKE LOWER(?) OR LOWER(desc_kn) LIKE LOWER(?) OR LOWER(category) LIKE LOWER(?))"
             q = f"%{query}%"
-            params.extend([q, q, q, q])
+            params.extend([q, q, q, q, q])
         if sort == "newest":
             sql += " ORDER BY id DESC"
         else:

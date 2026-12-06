@@ -505,6 +505,7 @@ def test_product_detail_policies_and_seo_routes(client):
     assert r_home.status_code == 200
     assert '"@type": "JewelryStore"' in r_home.text
     assert "Estimate only" in r_home.text
+    assert 'id="catalog-search-btn"' in r_home.text
 
     r_prod = client.get("/product/traditional-karnataka-mangalsutra")
     assert r_prod.status_code == 200
@@ -548,6 +549,19 @@ def test_catalog_sort_stock_filter_and_decimal_order_validation(client):
     totals_desc = [p["estimated_total"] for p in r_desc.json()["products"]]
     assert totals_asc == sorted(totals_asc)
     assert totals_desc == sorted(totals_desc, reverse=True)
+
+    # Case-insensitive & category search parity
+    r_q_lower = client.get("/api/products?q=bridal")
+    r_q_upper = client.get("/api/products?q=BRIDAL")
+    assert r_q_lower.status_code == 200
+    assert r_q_upper.status_code == 200
+    lower_ids = [p["id"] for p in r_q_lower.json()["products"]]
+    upper_ids = [p["id"] for p in r_q_upper.json()["products"]]
+    assert lower_ids == upper_ids
+    assert len(lower_ids) >= 2
+    r_q_cat = client.get("/api/products?q=EARRINGS")
+    assert r_q_cat.status_code == 200
+    assert len(r_q_cat.json()["products"]) >= 1
 
     # Exact Decimal ROUND_HALF_UP calculation
     rates = {"gold_24k_10g": 80000, "gold_22k_10g": 73333, "gold_18k_10g": 60000, "silver_1kg": 95000}

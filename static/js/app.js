@@ -111,7 +111,37 @@
         const data = await res.json();
         const items = data.products || [];
         if (items.length === 0) {
-            productGrid.innerHTML = `<p style="grid-column:1/-1;">${LANG === "kn" ? "ಯಾವುದೇ ಆಭರಣ ಕಂಡುಬಂದಿಲ್ಲ." : "No ornaments matched your filter."}</p>`;
+            const msg = LANG === "kn" ? "ಯಾವುದೇ ಆಭರಣ ಕಂಡುಬಂದಿಲ್ಲ." : "No ornaments matched your filter.";
+            const resetAllBtn =
+                currentCat !== "all" && q
+                    ? `<button type="button" id="catalog-search-all-cats" class="button-solid" style="margin:0.6em auto 0; display:inline-block;">${LANG === "kn" ? "ಎಲ್ಲಾ ಆಭರಣಗಳಲ್ಲಿ ಹುಡುಕಿ" : "Search across All Ornaments"}</button>`
+                    : `<button type="button" id="catalog-reset-filters" class="button-outline-red" style="margin:0.6em auto 0; display:inline-block;">${LANG === "kn" ? "ಫಿಲ್ಟರ್ ತೆರವುಗೊಳಿಸಿ" : "Reset Filters"}</button>`;
+            productGrid.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:1.2em 0;"><p style="margin:0 0 0.4em;">${msg}</p>${resetAllBtn}</div>`;
+            const allCatsBtn = document.getElementById("catalog-search-all-cats");
+            if (allCatsBtn) {
+                allCatsBtn.addEventListener("click", () => {
+                    currentCat = "all";
+                    document.querySelectorAll("#category-tabs .cat-tab").forEach((t) => {
+                        t.classList.toggle("active", t.dataset.cat === "all");
+                    });
+                    reloadCatalog();
+                });
+            }
+            const resetBtn = document.getElementById("catalog-reset-filters");
+            if (resetBtn) {
+                resetBtn.addEventListener("click", () => {
+                    currentCat = "all";
+                    if (searchInput) searchInput.value = "";
+                    if (searchClearBtn) searchClearBtn.hidden = true;
+                    if (metalSelect) metalSelect.value = "all";
+                    if (availSelect) availSelect.value = "all";
+                    if (sortSelect) sortSelect.value = "featured";
+                    document.querySelectorAll("#category-tabs .cat-tab").forEach((t) => {
+                        t.classList.toggle("active", t.dataset.cat === "all");
+                    });
+                    reloadCatalog();
+                });
+            }
             return;
         }
         const stockLabels = T.stock_labels || {
@@ -196,8 +226,16 @@
         });
     });
 
+    const searchForm = document.getElementById("catalog-search-form");
     const searchClearBtn = document.getElementById("catalog-search-clear");
     let searchDebounceTimer = null;
+    if (searchForm) {
+        searchForm.addEventListener("submit", (e) => {
+            e.preventDefault();
+            clearTimeout(searchDebounceTimer);
+            reloadCatalog();
+        });
+    }
     if (searchInput) {
         searchInput.addEventListener("input", () => {
             if (searchClearBtn) searchClearBtn.hidden = !searchInput.value;

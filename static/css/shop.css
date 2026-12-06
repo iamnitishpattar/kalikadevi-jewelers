@@ -834,13 +834,40 @@ body:not(.dark-mode) .nav-divider {
 
 /* Ease-of-use enhancements */
 .search-input-wrap {
+  display: inline-flex;
+  align-items: stretch;
+  max-width: 100%;
+}
+
+.search-field-inner {
   position: relative;
   display: inline-flex;
   align-items: center;
+  flex: 1 1 auto;
 }
 
 .search-input-wrap input {
+  min-width: 11em;
+  width: 100%;
   padding-right: 2.1em !important;
+}
+
+.search-submit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  background: var(--primary);
+  color: #fff;
+  border: 1px solid var(--primary);
+  padding: 0 0.9em;
+  font-size: 0.78em;
+  font-family: 'BarlowBold', 'Noto Sans Kannada', sans-serif;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.search-submit-btn:hover {
+  background: #d81838;
 }
 
 .search-clear-btn[hidden],
@@ -852,6 +879,8 @@ body:not(.dark-mode) .nav-divider {
 .search-clear-btn {
   position: absolute;
   right: 0.45em;
+  top: 50%;
+  transform: translateY(-50%);
   background: transparent;
   border: none;
   color: #888;

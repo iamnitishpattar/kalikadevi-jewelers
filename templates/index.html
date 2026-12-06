@@ -169,10 +169,16 @@
     <div class="container">
         <div class="catalog-controls">
             <div class="search-row">
-                <div class="search-input-wrap">
-                    <input type="text" id="catalog-search" placeholder="{{ t.filter_search }}">
-                    <button type="button" id="catalog-search-clear" class="search-clear-btn" aria-label="Clear search" hidden>&times;</button>
-                </div>
+                <form id="catalog-search-form" class="search-input-wrap" role="search">
+                    <span class="search-field-inner">
+                        <input type="text" id="catalog-search" placeholder="{{ t.filter_search }}" aria-label="{{ t.filter_search }}">
+                        <button type="button" id="catalog-search-clear" class="search-clear-btn" aria-label="Clear search" hidden>&times;</button>
+                    </span>
+                    <button type="submit" id="catalog-search-btn" class="search-submit-btn" aria-label="{{ 'Search ornaments' if lang == 'en' else 'ಆಭರಣ ಹುಡುಕಿ' }}">
+                        <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                        <span>{{ 'Search' if lang == 'en' else 'ಹುಡುಕಿ' }}</span>
+                    </button>
+                </form>
                 <select id="catalog-metal">
                     <option value="all">{{ t.filter_all_metals }}</option>
                     <option value="22K Gold">22K Gold</option>

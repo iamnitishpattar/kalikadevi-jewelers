@@ -2,7 +2,7 @@
 // Caches ONLY static shell assets & renders a bilingual offline screen when offline.
 // NEVER caches /admin, /account, /login, /signup, /forgot-password, /reset-password, or /api/* responses.
 
-const CACHE_NAME = "kj-static-v20261206a";
+const CACHE_NAME = "kj-static-v20261206b";
 
 const PRECACHE_ASSETS = [
     "/static/images/app-icon-192.png",
@@ -10,8 +10,8 @@ const PRECACHE_ASSETS = [
     "/static/images/apple-touch-icon.png",
     "/static/images/logo.svg",
     "/static/images/gem.svg",
-    "/static/css/shop.css?v=20261206a",
-    "/static/js/app.js?v=20261206a",
+    "/static/css/shop.css?v=20261206b",
+    "/static/js/app.js?v=20261206b",
 ];
 
 const PRIVATE_PREFIXES = [
